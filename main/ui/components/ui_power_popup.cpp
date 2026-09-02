@@ -405,7 +405,7 @@ static const char *get_hint_for_control(ui_control_type_t type)
         case UI_CONTROL_PROC_OUTPUT_LEVEL: return "0-100 | MULTI to adjust";
         case UI_CONTROL_NOTCH_FREQUENCY:   return "0-127 | MULTI to adjust";
         case UI_CONTROL_IF_SHIFT:          return "0-9999 Hz";
-        case UI_CONTROL_RIT_XIT_OFFSET:    return "+/- 9999 Hz | CLR to reset";
+        case UI_CONTROL_RIT_XIT_OFFSET:    return "MULTI to adjust | CLR to reset";
         case UI_CONTROL_DATA_MODE:         return "Touch or MULTI to toggle";
         case UI_CONTROL_CW_CARRIER_LEVEL:  return "0-100% | MULTI to adjust";
         case UI_CONTROL_KEYING_SPEED:      return "4-60 WPM | MULTI to adjust";
