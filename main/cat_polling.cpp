@@ -160,7 +160,7 @@ static const char *boot_sequence[] = {
     "AI;", "IF;", "TS;", "TP;", "PR;", "FR;", "FT;", "MD;", "ML;", "FA;", "FB;",
     "FL;", "GC;", "NT;", "XT;", "MC;", "RT;", "SH;", "SL;", "SP;", "SQ0;", "TO;", "TP;", "PC;",
     // Additional state queries for periodic re-polling
-    "NR;", "NB;", "PA;", "RA;", "AC;",
+    "NR;", "NB;", "PA;", "RA;", "AC;", "VX;",
     // Query filter mode settings (EX028=SSB, EX029=SSB-DATA)
     // These determine if SH/SL are High/Low cut or Width/Shift
     "EX0280000;", "EX0290000;",

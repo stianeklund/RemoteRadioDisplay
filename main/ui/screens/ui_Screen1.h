@@ -45,6 +45,7 @@ extern lv_obj_t * ui_VfoAFreqDot1;       // First period separator "."
 extern lv_obj_t * ui_VfoAFreqDot2;       // Second period separator "."
 extern lv_obj_t * ui_ModeLabel;
 extern lv_obj_t * ui_DataModeLabel;
+extern lv_obj_t * ui_VoxLabel;
 extern lv_obj_t * ui_VfoBValue;
 extern lv_obj_t * ui_VfoAButtonBackground;
 extern lv_obj_t * ui_VfoALabel;

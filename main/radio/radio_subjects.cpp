@@ -56,6 +56,7 @@ lv_subject_t radio_xit_freq_subject;
 
 lv_subject_t radio_mode_subject;
 lv_subject_t radio_data_mode_subject;
+lv_subject_t radio_vox_subject;
 lv_subject_t radio_agc_subject;
 lv_subject_t radio_preamp_subject;
 lv_subject_t radio_att_subject;
@@ -197,6 +198,7 @@ esp_err_t radio_subjects_init(void)
     // Radio configuration subjects
     lv_subject_init_int(&radio_mode_subject, 0);
     lv_subject_init_int(&radio_data_mode_subject, 0);
+    lv_subject_init_int(&radio_vox_subject, 0);
     lv_subject_init_int(&radio_agc_subject, 0);
     lv_subject_init_int(&radio_preamp_subject, 0);
     lv_subject_init_int(&radio_att_subject, 0);

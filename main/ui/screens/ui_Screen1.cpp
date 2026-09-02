@@ -154,6 +154,7 @@ lv_obj_t *ui_VfoAFreqDot1; // First period separator "."
 lv_obj_t *ui_VfoAFreqDot2; // Second period separator "."
 lv_obj_t *ui_ModeLabel;
 lv_obj_t *ui_DataModeLabel;
+lv_obj_t *ui_VoxLabel;
 lv_obj_t *ui_VfoBValue;
 lv_obj_t *ui_VfoAButtonBackground;
 lv_obj_t *ui_VfoALabel;
@@ -1650,6 +1651,27 @@ static void update_data_mode_display(int data_mode) {
 static void update_data_mode_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
     LV_UNUSED(observer);
     update_data_mode_display(lv_subject_get_int(subject));
+}
+
+// Core VOX display update logic
+static void update_vox_display(int vox_status) {
+    bool vox_active = (vox_status != 0);
+    ESP_LOGI("UI_Screen1", "VOX status updated: %s", vox_active ? "ON" : "OFF");
+
+    // Show or hide the VOX label based on status
+    if (lv_obj_is_valid(ui_VoxLabel)) {
+        if (vox_active) {
+            lv_obj_remove_flag(ui_VoxLabel, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(ui_VoxLabel, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+// LVGL 9 observer callback for VOX updates
+static void update_vox_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
+    LV_UNUSED(observer);
+    update_vox_display(lv_subject_get_int(subject));
 }
 
 // Core NR display update logic
@@ -3551,6 +3573,20 @@ void ui_Screen1_screen_init(void) {
     lv_obj_set_style_text_color(ui_DataModeLabel, lv_color_hex(COLOR_TEXT), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(ui_DataModeLabel, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
+    // VOX label - appears next to DATA label when VOX is active
+    ui_VoxLabel = lv_label_create(ui_Screen1);
+    lv_obj_set_width(ui_VoxLabel, LV_SIZE_CONTENT);
+    lv_obj_set_height(ui_VoxLabel, LV_SIZE_CONTENT);
+    lv_obj_set_x(ui_VoxLabel, ui_sx(-15));
+    lv_obj_set_y(ui_VoxLabel, ui_sy(-50));
+    lv_obj_set_align(ui_VoxLabel, LV_ALIGN_CENTER);
+    lv_label_set_text(ui_VoxLabel, "VOX");
+    lv_obj_add_flag(ui_VoxLabel, LV_OBJ_FLAG_HIDDEN); // Initially hidden
+    lv_obj_set_style_text_align(ui_VoxLabel, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui_VoxLabel, ui_btn_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(ui_VoxLabel, lv_color_hex(COLOR_TEXT), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_opa(ui_VoxLabel, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+
     ui_VfoBValue = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_VfoBValue, LV_SIZE_CONTENT); /// 1
     lv_obj_set_height(ui_VfoBValue, LV_SIZE_CONTENT); /// 1
@@ -4180,7 +4216,7 @@ void ui_Screen1_screen_init(void) {
     ui_XvtrLabel = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_XvtrLabel, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_XvtrLabel, LV_SIZE_CONTENT);
-    lv_obj_set_x(ui_XvtrLabel, ui_sx(20));
+    lv_obj_set_x(ui_XvtrLabel, ui_sx(60));
     lv_obj_set_y(ui_XvtrLabel, ui_sy(-50));
     lv_obj_set_align(ui_XvtrLabel, LV_ALIGN_CENTER);
     lv_label_set_text(ui_XvtrLabel, "XVTR");
@@ -4192,7 +4228,7 @@ void ui_Screen1_screen_init(void) {
     ui_AgcLabel = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_AgcLabel, LV_SIZE_CONTENT); /// 1
     lv_obj_set_height(ui_AgcLabel, LV_SIZE_CONTENT); /// 1
-    lv_obj_set_x(ui_AgcLabel, ui_sx(120));
+    lv_obj_set_x(ui_AgcLabel, ui_sx(160));
     lv_obj_set_y(ui_AgcLabel, ui_sy(-50));
     lv_obj_set_align(ui_AgcLabel, LV_ALIGN_CENTER);
     lv_label_set_text(ui_AgcLabel, "AGC-?");
@@ -4202,7 +4238,7 @@ void ui_Screen1_screen_init(void) {
     ui_NotchLabel = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_NotchLabel, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_NotchLabel, LV_SIZE_CONTENT);
-    lv_obj_set_x(ui_NotchLabel, ui_sx(200));
+    lv_obj_set_x(ui_NotchLabel, ui_sx(240));
     lv_obj_set_y(ui_NotchLabel, ui_sy(-50));
     lv_obj_set_align(ui_NotchLabel, LV_ALIGN_CENTER);
     lv_label_set_text(ui_NotchLabel, "NCH-A");  // Default text, will be updated
@@ -4454,6 +4490,8 @@ void ui_Screen1_screen_init(void) {
         lv_subject_add_observer_obj(&radio_nr_subject, update_nr_observer_cb, ui_Screen1, NULL);
         // DATA mode updates (LVGL 9 observer only)
         lv_subject_add_observer_obj(&radio_data_mode_subject, update_data_mode_observer_cb, ui_Screen1, NULL);
+        // VOX status updates (LVGL 9 observer only)
+        lv_subject_add_observer_obj(&radio_vox_subject, update_vox_observer_cb, ui_Screen1, NULL);
         // Preamp updates (LVGL 9 observer only)
         lv_subject_add_observer_obj(&radio_preamp_subject, update_preamp_observer_cb, ui_Screen1, NULL);
         // AT status updates (LVGL 9 observer only)
@@ -4578,6 +4616,7 @@ void ui_Screen1_screen_destroy(void) {
     ui_VfoAValue = NULL;
     ui_ModeLabel = NULL;
     ui_DataModeLabel = NULL;
+    ui_VoxLabel = NULL;
     ui_VfoBValue = NULL;
     ui_VfoAButtonBackground = NULL;
     ui_VfoALabel = NULL;

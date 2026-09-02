@@ -750,6 +750,7 @@ bool parse_vox_status(const char *response) {
     if (response[2] == '\0') return false;
     bool vox_status = (response[2] == '1');
     ESP_LOGV(TAG, "Parsed VOX status: %d", vox_status);
+    radio_subject_set_int_async(&radio_vox_subject, vox_status ? 1 : 0);
     return vox_status;
 }
 

@@ -76,6 +76,9 @@ extern lv_subject_t radio_mode_subject;
 /** Data mode status (0=OFF, 1=ON) */
 extern lv_subject_t radio_data_mode_subject;
 
+/** VOX status (0=OFF, 1=ON) */
+extern lv_subject_t radio_vox_subject;
+
 /** AGC mode (0=OFF, 1=SLOW, 2=MED, 3=FAST) */
 extern lv_subject_t radio_agc_subject;
 
