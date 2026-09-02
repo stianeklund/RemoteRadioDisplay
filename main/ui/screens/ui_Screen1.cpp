@@ -324,7 +324,18 @@ static int s_meter_peak_value = 0; // Stores the peak value for S-meter/Power
 static int s_meter_current_value = 0; // Stores the current live signal value
 static uint32_t s_meter_peak_last_update_time = 0; // Timestamp when peak was last updated
 static bool s_meter_averaging_enabled = true; // Default to enabled
-static lv_timer_t *peak_decay_timer = NULL; // Timer for peak decay
+
+// S-meter is timer driven: the observer only stores the latest raw SM value and
+// s_meter_tick_cb (one tick per display refresh) runs the envelope, peak hold and
+// the single redraw. This caps the meter at one invalidation per frame and gives
+// the envelope a fixed time base independent of the CAT sample rate.
+static const uint32_t S_METER_TICK_MS = 33;      // Matches LV_DEF_REFR_PERIOD
+static const int S_METER_ATTACK_ALPHA = 128;     // 0.5 per tick: ~130 ms to 95%
+static const int S_METER_DECAY_ALPHA = 32;       // 0.125 per tick: ~800 ms to 95%
+static const int S_METER_SNAP_THRESHOLD = 16;    // 1/16 segment: stop ticking when this close
+static int s_meter_raw_value = 0;                // Latest SM from the radio (0..30)
+static int s_meter_ema_scaled = 0;               // Envelope value, 8 fractional bits
+static lv_timer_t *s_meter_tick_timer = NULL;
 
 // SWR and ALC meter smoothed display values for attack/decay envelope
 static int swr_display_value = 0;  // Smoothed SWR meter value (fast attack, slow decay)
@@ -502,9 +513,11 @@ static void update_meter_display(
 
     // Delta-only updates - only process changed segments
     // Use LV_ANIM_OFF for instant updates (animation causes multiple redraws per segment)
+    // NULL check only: lv_obj_is_valid() walks the whole object tree per call and
+    // this runs at CAT rate. Segment pointers are cleared in ui_Screen1_screen_destroy().
     if (segments_array == ui_SMeterSegments) {
         for (int i = 0; i < total_segments; i++) {
-            if (segments_array[i] != NULL && lv_obj_is_valid(segments_array[i])) {
+            if (segments_array[i] != NULL) {
                 // Compare against tracked state to skip redundant LVGL calls
                 if (s_meter_prev_state[i] != target_states[i]) {
                     lv_bar_set_value(segments_array[i], target_states[i], LV_ANIM_OFF);
@@ -520,7 +533,7 @@ static void update_meter_display(
         swr_meter_prev_current = current_segments_to_light;
 
         for (int i = 0; i < total_segments; i++) {
-            if (segments_array[i] != NULL && lv_obj_is_valid(segments_array[i])) {
+            if (segments_array[i] != NULL) {
                 if (swr_meter_prev_state[i] != target_states[i]) {
                     lv_bar_set_value(segments_array[i], target_states[i], LV_ANIM_OFF);
                     swr_meter_prev_state[i] = target_states[i];
@@ -535,7 +548,7 @@ static void update_meter_display(
         alc_meter_prev_current = current_segments_to_light;
 
         for (int i = 0; i < total_segments; i++) {
-            if (segments_array[i] != NULL && lv_obj_is_valid(segments_array[i])) {
+            if (segments_array[i] != NULL) {
                 if (alc_meter_prev_state[i] != target_states[i]) {
                     lv_bar_set_value(segments_array[i], target_states[i], LV_ANIM_OFF);
                     alc_meter_prev_state[i] = target_states[i];
@@ -545,65 +558,101 @@ static void update_meter_display(
     } else {
         // Generic fallback for unknown meters
         for (int i = 0; i < total_segments; i++) {
-            if (segments_array[i] != NULL && lv_obj_is_valid(segments_array[i])) {
+            if (segments_array[i] != NULL) {
                 lv_bar_set_value(segments_array[i], target_states[i], LV_ANIM_OFF);
             }
         }
     }
 }
 
-// Peak decay timer callback - automatically reduces peak over time
-static void peak_decay_timer_cb(lv_timer_t *timer) {
-    LV_UNUSED(timer);
+// Zero the S-meter envelope so the next tick starts from silence. Used when the
+// segments are force-cleared: a stale raw value would otherwise relight them.
+static void s_meter_reset_envelope(void) {
+    s_meter_raw_value = 0;
+    s_meter_ema_scaled = 0;
+    s_meter_current_value = 0;
+    s_meter_peak_value = 0;
+    s_meter_peak_last_update_time = 0;
+}
 
-    // When transmitting and PEP is enabled, decay the PEP peak too to avoid a stuck peak dot
-    if (cat_get_transmit_status()) {
-        pep_data_t *pep = pep_get_data();
+// Asymmetric envelope step: fast attack, slow decay. Fixed point with 8
+// fractional bits. The step is at least one unit so it always converges, and
+// the value snaps to target once within S_METER_SNAP_THRESHOLD so an idle meter
+// stops moving instead of creeping.
+static int s_meter_envelope_step(int ema, int target) {
+    int diff = target - ema;
+    if (diff == 0) return ema;
+    if (diff > -S_METER_SNAP_THRESHOLD && diff < S_METER_SNAP_THRESHOLD) return target;
+    if (diff > 0) {
+        int step = (diff * S_METER_ATTACK_ALPHA) >> 8;
+        return ema + (step > 0 ? step : 1);
+    }
+    int step = ((-diff) * S_METER_DECAY_ALPHA) >> 8;
+    return ema - (step > 0 ? step : 1);
+}
+
+// S-meter tick: envelope, TX power rescale, peak hold latch and decay, one redraw.
+static void s_meter_tick_cb(lv_timer_t *timer) {
+    LV_UNUSED(timer);
+    if (ui_SMeterSegmentsContainer == NULL) return;
+
+    bool is_tx_mode = cat_get_transmit_status();
+    int target_scaled = s_meter_raw_value << 8;
+
+    if (s_meter_averaging_enabled && !is_tx_mode) {
+        s_meter_ema_scaled = s_meter_envelope_step(s_meter_ema_scaled, target_scaled);
+    } else {
+        s_meter_ema_scaled = target_scaled;
+    }
+    int final_sm_value = (s_meter_ema_scaled + 128) >> 8;  // Round, not floor
+    s_meter_current_value = final_sm_value;
+
+    // Power meter rescaling for TX mode
+    if (is_tx_mode) {
+        if (final_sm_value > max_sm_tx_value) {
+            max_sm_tx_value = final_sm_value;
+        }
+        if (max_sm_tx_value > 0 && max_sm_tx_value < 30) {
+            final_sm_value = (final_sm_value * 30) / max_sm_tx_value;
+            if (final_sm_value > 30) final_sm_value = 30;
+        }
+    }
+
+    uint32_t now = lv_tick_get();
+    int peak_value_to_use = final_sm_value;
+
+    if (g_peak_hold_enabled) {
+        pep_data_t *pep = is_tx_mode ? pep_get_data() : NULL;
         if (pep && pep->enabled) {
-            uint32_t now = lv_tick_get();
-            // Use UI-configured decay cadence
+            // TX with PEP: PEP value is the peak indicator, decay it so it never sticks
             if (pep->pep_power_raw > 0 && lv_tick_elaps(pep->pep_timestamp) >= g_peak_decay_interval_ms) {
-                pep->pep_power_raw -= 1;
+                pep->pep_power_raw -= PEAK_DECAY_RATE;
                 if (pep->pep_power_raw < s_meter_current_value) pep->pep_power_raw = s_meter_current_value;
                 if (pep->pep_power_raw < 0) pep->pep_power_raw = 0;
                 pep->pep_power_watts = convert_raw_power_to_watts(pep->pep_power_raw);
                 pep->pep_timestamp = now;
-
-                // Refresh S-meter using PEP as the peak indicator during TX
-                if (lv_obj_is_valid(ui_SMeterSegmentsContainer)) {
-                    update_meter_display(ui_SMeterSegments, 30,
-                                         s_meter_current_value,
-                                         g_peak_hold_enabled,
-                                         pep->pep_power_raw,
-                                         s_meter_on_colors);
-                }
-                // No LV_MSG broadcast needed; UI already refreshed
             }
-            return; // Don't run RX decay path while TX active
+            peak_value_to_use = pep->pep_power_raw;
+        } else {
+            // Latch on rise, hold for the configured interval, then decay one segment per interval
+            if (final_sm_value > s_meter_peak_value) {
+                s_meter_peak_value = final_sm_value;
+                s_meter_peak_last_update_time = now;
+            } else if (s_meter_peak_value > 0 &&
+                       (now - s_meter_peak_last_update_time) >= g_peak_decay_interval_ms) {
+                s_meter_peak_value -= PEAK_DECAY_RATE;
+                if (s_meter_peak_value < final_sm_value) s_meter_peak_value = final_sm_value;
+                if (s_meter_peak_value < 0) s_meter_peak_value = 0;
+                s_meter_peak_last_update_time = now;
+            }
+            peak_value_to_use = s_meter_peak_value;
         }
+    } else {
+        s_meter_peak_value = final_sm_value;
     }
 
-    // RX or PEP disabled: decay UI-held peak for S-meter
-    if (!g_peak_hold_enabled || s_meter_peak_value <= 0) return;
-
-    uint32_t current_time = lv_tick_get();
-    uint32_t time_since_last_update = current_time - s_meter_peak_last_update_time;
-
-    if (time_since_last_update >= g_peak_decay_interval_ms) {
-        s_meter_peak_value -= PEAK_DECAY_RATE;
-        if (s_meter_peak_value < s_meter_current_value) s_meter_peak_value = s_meter_current_value;
-        if (s_meter_peak_value < 0) s_meter_peak_value = 0;
-
-        s_meter_peak_last_update_time = current_time;
-
-        if (lv_obj_is_valid(ui_SMeterSegmentsContainer)) {
-            update_meter_display(ui_SMeterSegments, 30,
-                                 s_meter_current_value,
-                                 g_peak_hold_enabled,
-                                 s_meter_peak_value,
-                                 s_meter_on_colors);
-        }
-    }
+    update_meter_display(ui_SMeterSegments, 30, final_sm_value, g_peak_hold_enabled,
+                         peak_value_to_use, s_meter_on_colors);
 }
 
 static void update_filter_visibility_from_cat_mode(int mode);
@@ -1218,74 +1267,14 @@ void set_top_segmented_frequency(uint32_t new_freq, bool force) {
     }
 }
 
-// Core S-meter display update logic
-static void update_s_meter_display(int sm_current_value) {
-    // Ensure UI elements are initialized
-    if (!lv_obj_is_valid(ui_SMeterSegmentsContainer) || !lv_obj_is_valid(ui_SwrMeterSegmentsContainer)) {
-        return;
-    }
-
-    // High-performance exponential moving average for S-Meter
-    static int s_meter_ema_scaled_obs = 0;
-    static bool s_meter_ema_initialized_obs = false;
-
-    int final_sm_value;
-    bool is_tx_mode = cat_get_transmit_status();
-
-    if (s_meter_averaging_enabled && !is_tx_mode) {
-        if (!s_meter_ema_initialized_obs) {
-            s_meter_ema_scaled_obs = sm_current_value << 8;
-            s_meter_ema_initialized_obs = true;
-        }
-        s_meter_ema_scaled_obs = (sm_current_value * 224) + (s_meter_ema_scaled_obs >> 3);
-        final_sm_value = s_meter_ema_scaled_obs >> 8;
-    } else {
-        final_sm_value = sm_current_value;
-        s_meter_ema_initialized_obs = false;
-    }
-
-    s_meter_current_value = final_sm_value;
-
-    // Power meter rescaling for TX mode
-    if (is_tx_mode) {
-        if (final_sm_value > max_sm_tx_value) {
-            max_sm_tx_value = final_sm_value;
-        }
-        if (max_sm_tx_value > 0 && max_sm_tx_value < 30) {
-            final_sm_value = (final_sm_value * 30) / max_sm_tx_value;
-            if (final_sm_value > 30) final_sm_value = 30;
-        }
-    }
-
-    // Peak hold logic
-    if (g_peak_hold_enabled) {
-        if (final_sm_value > s_meter_peak_value) {
-            s_meter_peak_value = final_sm_value;
-            s_meter_peak_last_update_time = lv_tick_get();
-        } else if (s_meter_peak_value < final_sm_value) {
-            s_meter_peak_value = final_sm_value;
-            s_meter_peak_last_update_time = lv_tick_get();
-        }
-    } else {
-        s_meter_peak_value = final_sm_value;
-    }
-
-    if (lv_obj_is_valid(ui_SMeterSegmentsContainer)) {
-        int peak_value_to_use = s_meter_peak_value;
-        if (cat_get_transmit_status()) {
-            pep_data_t* pep_data = pep_get_data();
-            if (pep_data && pep_data->enabled) {
-                peak_value_to_use = pep_data->pep_power_raw;
-            }
-        }
-        update_meter_display(ui_SMeterSegments, 30, final_sm_value, g_peak_hold_enabled, peak_value_to_use, s_meter_on_colors);
-    }
-}
-
-// LVGL 9 observer callback for S-meter updates
+// LVGL 9 observer callback for S-meter updates. Stores the sample only;
+// s_meter_tick_cb does the drawing once per frame.
 static void update_s_meter_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
     LV_UNUSED(observer);
-    update_s_meter_display(lv_subject_get_int(subject));
+    int value = lv_subject_get_int(subject);
+    if (value < 0) value = 0;
+    if (value > 30) value = 30;
+    s_meter_raw_value = value;
 }
 
 // Core SWR meter display update logic (extracted for observer pattern)
@@ -1721,27 +1710,11 @@ static void update_preamp_observer_cb(lv_observer_t *observer, lv_subject_t *sub
 static void update_peak_hold_status_display(bool enabled) {
     g_peak_hold_enabled = enabled;
 
-    if (g_peak_hold_enabled) {
-        // Peak hold is enabled, create timer if it doesn't exist
-        if (peak_decay_timer == NULL) {
-            peak_decay_timer = lv_timer_create(peak_decay_timer_cb, 100, NULL);
-            if (peak_decay_timer) {
-                lv_timer_set_repeat_count(peak_decay_timer, -1);
-            } else {
-                ESP_LOGE("UI_Screen1", "Failed to create peak_decay_timer");
-            }
-        }
-    } else {
-        // Peak hold is disabled
+    if (!g_peak_hold_enabled) {
+        // Drop the held peak; the tick redraws without the dot on its next pass
         s_meter_peak_value = 0;
-        s_meter_current_value = 0;
         s_meter_peak_last_update_time = 0;
         reset_s_meter_state_tracking();
-
-        if (peak_decay_timer != NULL) {
-            lv_timer_del(peak_decay_timer);
-            peak_decay_timer = NULL;
-        }
     }
 }
 
@@ -2341,6 +2314,7 @@ static void ui_cat_activity_check_timer_cb(lv_timer_t *timer) {
                 // Clear all meters when CAT connection is lost to prevent stuck segments
                 force_clear_all_meters();
                 reset_s_meter_state_tracking();
+                s_meter_reset_envelope();
             }
         }
     }
@@ -2532,10 +2506,12 @@ static void debug_s_meter_state(const char *context) {
     }
 }
 
-// Reset S-meter state tracking for clean slate
+// Reset S-meter state tracking so the next update rewrites every segment.
+// -1 marks the on-screen state as unknown: a 0 here would let segments that
+// are lit on screen but above the next level be skipped and stay lit.
 static void reset_s_meter_state_tracking(void) {
     for (int i = 0; i < 30; i++) {
-        s_meter_prev_state[i] = 0;
+        s_meter_prev_state[i] = -1;
     }
     s_meter_prev_current = -1;
     s_meter_prev_peak = -1;
@@ -2544,9 +2520,7 @@ static void reset_s_meter_state_tracking(void) {
 
 // Function to update RX/TX label and related UI elements
 static void update_rxtx_label_status(bool is_transmitting) {
-    s_meter_peak_value = 0; // Reset peak value whenever TX/RX state changes
-    s_meter_current_value = 0; // Reset current value as well
-    s_meter_peak_last_update_time = 0; // Reset timestamp as well
+    s_meter_reset_envelope(); // Meter restarts from silence whenever TX/RX state changes
 
     // Reset power meter calibration when exiting TX mode
     if (!is_transmitting) {
@@ -3044,14 +3018,6 @@ void ui_Screen1_screen_init(void) {
         s_meter_averaging_enabled = settings.smeter_averaging_enabled;
         // Initialize peak hold enabled state and timer based on stored setting
         g_peak_hold_enabled = settings.peak_hold_enabled;
-        if (g_peak_hold_enabled && peak_decay_timer == NULL) {
-            peak_decay_timer = lv_timer_create(peak_decay_timer_cb, 100, NULL);
-            if (peak_decay_timer) {
-                lv_timer_set_repeat_count(peak_decay_timer, -1);
-            } else {
-                ESP_LOGE("UI_Screen1", "Failed to create peak_decay_timer during init");
-            }
-        }
         ESP_LOGI("UI_Screen1", "Loaded peak hold: %s, duration: %lu ms, S-meter averaging: %s",
                  g_peak_hold_enabled ? "ON" : "OFF",
                  g_peak_decay_interval_ms,
@@ -3059,6 +3025,14 @@ void ui_Screen1_screen_init(void) {
     } else {
         g_peak_decay_interval_ms = DEFAULT_PEAK_HOLD_DURATION;
         ESP_LOGW("UI_Screen1", "Failed to load settings, using default peak hold duration: %d ms", DEFAULT_PEAK_HOLD_DURATION);
+    }
+
+    s_meter_reset_envelope();
+    if (s_meter_tick_timer == NULL) {
+        s_meter_tick_timer = lv_timer_create(s_meter_tick_cb, S_METER_TICK_MS, NULL);
+        if (s_meter_tick_timer == NULL) {
+            ESP_LOGE("UI_Screen1", "Failed to create S-meter tick timer");
+        }
     }
 
     ui_Screen1 = lv_obj_create(NULL);
@@ -4565,10 +4539,9 @@ void ui_Screen1_screen_destroy(void) {
     ui_power_popup_cleanup();
 
     // Explicitly delete timers before deleting the screen object
-    if (peak_decay_timer != NULL) {
-        lv_timer_del(peak_decay_timer);
-        peak_decay_timer = NULL;
-        ESP_LOGI("UI_Screen1", "Peak decay timer deleted in screen_destroy.");
+    if (s_meter_tick_timer != NULL) {
+        lv_timer_del(s_meter_tick_timer);
+        s_meter_tick_timer = NULL;
     }
     if (ui_cat_activity_check_timer != NULL) {
         lv_timer_del(ui_cat_activity_check_timer);
@@ -4603,6 +4576,11 @@ void ui_Screen1_screen_destroy(void) {
         ui_SwrMeterTickLabels[i] = NULL;
     }
 
+    for (int i = 0; i < 30; i++) {
+        ui_SMeterSegments[i] = NULL;
+        ui_SwrMeterSegments[i] = NULL;
+        ui_AlcMeterSegments[i] = NULL;
+    }
     ui_AlcLabel = NULL;
     ui_CompMeterSegmentsContainer = NULL;
     for (int i = 0; i < 15; i++) {
