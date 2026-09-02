@@ -4268,6 +4268,72 @@ void ui_Screen1_screen_init(void) {
     lv_label_set_text(ui_XitValue, "+0.00");
     lv_obj_set_style_text_font(ui_XitValue, ui_btn_small_reg_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
 
+    // Fixed gap enforced between every repositioned widget below.
+    lv_coord_t layout_gap = ui_sx(6);
+
+    // Reserve width for the worst-case reading ("-10.00", offset near +-9999 Hz) and
+    // right-align inside it, so the printed digits grow leftward instead of pushing
+    // the value's right edge (and the AF-bar alignment below) past the screen edge.
+    lv_label_set_text(ui_RitValue, "-10.00");
+    lv_obj_update_layout(ui_RitValue);
+    lv_obj_set_width(ui_RitValue, lv_obj_get_width(ui_RitValue));
+    lv_obj_set_style_text_align(ui_RitValue, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_label_set_text(ui_RitValue, "+0.00");
+
+    lv_label_set_text(ui_XitValue, "-10.00");
+    lv_obj_update_layout(ui_XitValue);
+    lv_obj_set_width(ui_XitValue, lv_obj_get_width(ui_XitValue));
+    lv_obj_set_style_text_align(ui_XitValue, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_label_set_text(ui_XitValue, "+0.00");
+
+    // Lay XIT, RIT and AGC out right-to-left from the SPLIT button's left edge
+    // (button: x=360, width=70 -> left edge at 325, design units). The button row
+    // overlaps this row vertically, so XIT must end before it. Every width used
+    // here is the reserved worst case, so nothing shifts at runtime.
+    lv_coord_t split_left_edge = ui_sx(360) - ui_sx(70) / 2;
+
+    lv_obj_update_layout(ui_XitContainer);
+    lv_coord_t xit_width = lv_obj_get_width(ui_XitContainer);
+    lv_coord_t xit_right_edge = split_left_edge - layout_gap;
+    lv_obj_set_x(ui_XitContainer, xit_right_edge - xit_width / 2);
+
+    lv_obj_update_layout(ui_RitContainer);
+    lv_coord_t rit_width = lv_obj_get_width(ui_RitContainer);
+    lv_coord_t rit_right_edge = xit_right_edge - xit_width - layout_gap;
+    lv_obj_set_x(ui_RitContainer, rit_right_edge - rit_width / 2);
+
+    // AGC reserves its widest text ("AGC-O") so a later state change cannot
+    // re-widen it into RIT.
+    lv_label_set_text(ui_AgcLabel, "AGC-O");
+    lv_obj_update_layout(ui_AgcLabel);
+    lv_obj_set_width(ui_AgcLabel, lv_obj_get_width(ui_AgcLabel));
+    lv_label_set_text(ui_AgcLabel, "AGC-?");
+    lv_coord_t agc_width = lv_obj_get_width(ui_AgcLabel);
+    lv_coord_t agc_right_edge = rit_right_edge - rit_width - layout_gap;
+    lv_obj_set_x(ui_AgcLabel, agc_right_edge - agc_width / 2);
+
+    // Mode/Data/Vox row: move Mode further left (reserving its widest possible
+    // text, "DATA", so a later mode change can't re-widen it into Data), then lay
+    // Data and Vox out left-to-right after it with a fixed gap so they can't overlap
+    // regardless of the actual rendered width of any of the three.
+    lv_label_set_text(ui_ModeLabel, "DATA");
+    lv_obj_update_layout(ui_ModeLabel);
+    lv_obj_set_width(ui_ModeLabel, lv_obj_get_width(ui_ModeLabel));
+    lv_label_set_text(ui_ModeLabel, "USB");
+    lv_coord_t mode_target_x = ui_sx(-160);
+    lv_obj_set_x(ui_ModeLabel, mode_target_x);
+    lv_coord_t mode_right_edge = mode_target_x + lv_obj_get_width(ui_ModeLabel) / 2;
+
+    lv_obj_update_layout(ui_DataModeLabel);
+    lv_coord_t data_width = lv_obj_get_width(ui_DataModeLabel);
+    lv_coord_t data_target_x = mode_right_edge + layout_gap + data_width / 2;
+    lv_obj_set_x(ui_DataModeLabel, data_target_x);
+    lv_coord_t data_right_edge = data_target_x + data_width / 2;
+
+    lv_obj_update_layout(ui_VoxLabel);
+    lv_coord_t vox_width = lv_obj_get_width(ui_VoxLabel);
+    lv_obj_set_x(ui_VoxLabel, data_right_edge + layout_gap + vox_width / 2);
+
     // Original NbButton creation code removed, it's now in LeftButtonColumn
     ui_DebugMode = lv_button_create(ui_Screen1);
     lv_obj_set_width(ui_DebugMode, ui_sx(78));
