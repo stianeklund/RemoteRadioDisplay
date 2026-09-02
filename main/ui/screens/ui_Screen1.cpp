@@ -4286,20 +4286,28 @@ void ui_Screen1_screen_init(void) {
     lv_obj_set_style_text_align(ui_XitValue, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_label_set_text(ui_XitValue, "+0.00");
 
-    // Lay XIT, RIT and AGC out right-to-left from the SPLIT button's left edge
-    // (button: x=360, width=70 -> left edge at 325, design units). The button row
-    // overlaps this row vertically, so XIT must end before it. Every width used
-    // here is the reserved worst case, so nothing shifts at runtime.
-    lv_coord_t split_left_edge = ui_sx(360) - ui_sx(70) / 2;
+    // Lay XIT, RIT and AGC out right-to-left from a fixed right edge that lines up
+    // with the RF/AF gain bars above (design units, centre-relative). Every width
+    // used here is the reserved worst case ("-10.00" for both values, 9999 Hz),
+    // so nothing shifts at runtime.
+    lv_coord_t xit_right_edge = ui_sx(355);
+    lv_coord_t rit_xit_gap = ui_sx(16);    // Wider than layout_gap so the two readings separate
 
+    // Hidden objects are not flex-positioned, so their SIZE_CONTENT width is not
+    // trustworthy. Show both containers for the measurement, then hide them again.
+    lv_obj_remove_flag(ui_XitContainer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(ui_RitContainer, LV_OBJ_FLAG_HIDDEN);
     lv_obj_update_layout(ui_XitContainer);
-    lv_coord_t xit_width = lv_obj_get_width(ui_XitContainer);
-    lv_coord_t xit_right_edge = split_left_edge - layout_gap;
-    lv_obj_set_x(ui_XitContainer, xit_right_edge - xit_width / 2);
-
     lv_obj_update_layout(ui_RitContainer);
+    lv_coord_t xit_width = lv_obj_get_width(ui_XitContainer);
     lv_coord_t rit_width = lv_obj_get_width(ui_RitContainer);
-    lv_coord_t rit_right_edge = xit_right_edge - xit_width - layout_gap;
+    lv_obj_add_flag(ui_XitContainer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_RitContainer, LV_OBJ_FLAG_HIDDEN);
+    ESP_LOGI("UI_Screen1", "RIT/XIT layout: rit_w=%d xit_w=%d right_edge=%d",
+             (int)rit_width, (int)xit_width, (int)xit_right_edge);
+
+    lv_obj_set_x(ui_XitContainer, xit_right_edge - xit_width / 2);
+    lv_coord_t rit_right_edge = xit_right_edge - xit_width - rit_xit_gap;
     lv_obj_set_x(ui_RitContainer, rit_right_edge - rit_width / 2);
 
     // AGC reserves its widest text ("AGC-O") so a later state change cannot
@@ -4309,7 +4317,8 @@ void ui_Screen1_screen_init(void) {
     lv_obj_set_width(ui_AgcLabel, lv_obj_get_width(ui_AgcLabel));
     lv_label_set_text(ui_AgcLabel, "AGC-?");
     lv_coord_t agc_width = lv_obj_get_width(ui_AgcLabel);
-    lv_coord_t agc_right_edge = rit_right_edge - rit_width - layout_gap;
+    lv_coord_t agc_rit_gap = ui_sx(16);    // Same separation as RIT to XIT
+    lv_coord_t agc_right_edge = rit_right_edge - rit_width - agc_rit_gap;
     lv_obj_set_x(ui_AgcLabel, agc_right_edge - agc_width / 2);
 
     // Mode/Data/Vox row: move Mode further left (reserving its widest possible
