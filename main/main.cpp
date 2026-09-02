@@ -262,7 +262,31 @@ extern "C" void app_main(void) {
         ESP_LOGI(TAG, "Antenna control initialized (WebSocket client deferred until WiFi connects)");
     }
 
-    // Initialize UI (must be after antenna_control_init for antenna button labels)
+    // Initialize the CAT transport before UI settings are loaded. Screen2 applies
+    // saved polling/AI settings during ui_init(), so the UART TX queue and polling
+    // manager must already exist or the restore is lost during boot.
+    ret = cat_parser_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize CAT parser: %s", esp_err_to_name(ret));
+        return;
+    }
+    ESP_LOGI(TAG, "CAT parser initialized");
+
+    ret = init_uart();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize UART: %s", esp_err_to_name(ret));
+        return;
+    }
+
+    ret = cat_polling_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize CAT polling manager: %s", esp_err_to_name(ret));
+        return;
+    }
+    ESP_LOGI(TAG, "CAT polling manager initialized");
+
+    // Initialize UI after CAT so saved polling/AI settings can be applied safely.
+    // Antenna control still precedes UI so antenna names are available to Screen2.
     ui_init();
     ESP_LOGI(TAG, "UI initialized");
     log_heap_status("After UI init");
@@ -294,24 +318,6 @@ extern "C" void app_main(void) {
 
     // Time client (NTP/GPS) initialization will now be handled by time_sync_task
     // to allow concurrent startup with UART.
-
-    // Initialize CAT parser (sets up message pool before UART traffic starts)
-    ret = cat_parser_init();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize CAT parser: %s", esp_err_to_name(ret));
-        return;
-    }
-    ESP_LOGI(TAG, "CAT parser initialized");
-
-    init_uart();
-    
-    // Initialize CAT polling manager
-    ret = cat_polling_init();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to initialize CAT polling manager: %s", esp_err_to_name(ret));
-    } else {
-        ESP_LOGI(TAG, "CAT polling manager initialized");
-    }
 
     // Initialize screensaver (must be after LVGL and CAT polling init)
     ret = screensaver_init();
