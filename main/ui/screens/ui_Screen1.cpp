@@ -4190,7 +4190,7 @@ void ui_Screen1_screen_init(void) {
     ui_XvtrLabel = lv_label_create(ui_Screen1);
     lv_obj_set_width(ui_XvtrLabel, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_XvtrLabel, LV_SIZE_CONTENT);
-    lv_obj_set_x(ui_XvtrLabel, ui_sx(60));
+    lv_obj_set_x(ui_XvtrLabel, ui_sx(0));
     lv_obj_set_y(ui_XvtrLabel, ui_sy(-50));
     lv_obj_set_align(ui_XvtrLabel, LV_ALIGN_CENTER);
     lv_label_set_text(ui_XvtrLabel, "XVTR");
