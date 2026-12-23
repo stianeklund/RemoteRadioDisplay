@@ -167,8 +167,8 @@ void update_labels(const Scope &scope, const PassbandState &state) {
     }
     lv_label_set_text_fmt(scope.left_label, "%u", static_cast<unsigned>(state.low_cut_hz));
     lv_label_set_text_fmt(scope.right_label, "%u", static_cast<unsigned>(state.high_cut_hz));
-    lv_obj_align(scope.left_label, LV_ALIGN_CENTER, ui_sx(-29), ui_sy(35));
-    lv_obj_align(scope.right_label, LV_ALIGN_CENTER, ui_sx(29), ui_sy(35));
+    lv_obj_align(scope.left_label, LV_ALIGN_CENTER, ui_sx(-42), ui_sy(35));
+    lv_obj_align(scope.right_label, LV_ALIGN_CENTER, ui_sx(42), ui_sy(35));
 }
 
 }  // namespace

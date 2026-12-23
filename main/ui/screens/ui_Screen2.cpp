@@ -1600,12 +1600,20 @@ void ui_Screen2_screen_init(void) {
         lv_obj_set_style_pad_hor(sidebar_header, ui_sx(15), LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_bg_color(sidebar_header, lv_color_hex(COLOR_BG_DARK), LV_PART_MAIN | LV_STATE_DEFAULT);
 
-        // Find the existing "Settings" label created by lv_menu and style it
-        lv_obj_t *header_label = lv_obj_get_child(sidebar_header, 0);
+        // Find the existing "Settings" label created by lv_menu, after the back button, and style it
+        lv_obj_t *header_label = lv_obj_get_child(sidebar_header, 1);
         if (header_label && lv_obj_check_type(header_label, &lv_label_class)) {
             lv_obj_set_style_text_font(header_label, ui_font30(), LV_PART_MAIN | LV_STATE_DEFAULT);
             lv_obj_set_style_text_color(header_label, lv_color_hex(COLOR_TEXT), LV_PART_MAIN | LV_STATE_DEFAULT);
         }
+
+        // Larger back button. LVGL clips the touch area to the header, so an extension as
+        // wide as the sidebar makes the whole header row, title included, go back.
+        lv_obj_t *back_btn = lv_menu_get_sidebar_header_back_button(ui_Menu);
+        lv_obj_set_style_text_font(back_btn, ui_symbol_font_lg(), LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_pad_hor(back_btn, ui_sx(16), LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_pad_ver(back_btn, ui_sy(12), LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_ext_click_area(back_btn, ui_sx(225));
     }
 
     // ===== Build all pages immediately with enhanced styling =====
