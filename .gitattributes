@@ -1,0 +1,6 @@
+# Text is stored with LF. Checkouts follow each user's git settings, except below.
+* text=auto
+
+*.sh    text eol=lf
+*.patch text eol=lf
+*.bat   text eol=crlf
