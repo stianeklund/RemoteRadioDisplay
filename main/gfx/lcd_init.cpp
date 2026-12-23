@@ -12,6 +12,7 @@
 
 #if CONFIG_IDF_TARGET_ESP32S3
 #include "driver/ledc.h"
+#include "esp_heap_caps.h"
 #include "esp_lcd_panel_rgb.h"
 #elif CONFIG_IDF_TARGET_ESP32P4
 #include "driver/i2c_master.h"
@@ -38,6 +39,16 @@ static uint8_t saved_backlight_level = 200;
 #define LCD_BACKLIGHT_LEDC_CHANNEL LEDC_CHANNEL_0
 #define LCD_BACKLIGHT_LEDC_RESOLUTION LEDC_TIMER_8_BIT
 #define LCD_BACKLIGHT_LEDC_FREQ_HZ 9000
+
+// Where the frame buffer starts within a 64-byte block decides whether the PSRAM keeps up with the
+// panel (measured; the reason is not known). At 32 bytes in, no frames were late, even under heavy
+// PSRAM load; at 0 or 48 the picture jumps sideways every few seconds. The RGB driver only aligns
+// to 32 bytes, so any change to earlier PSRAM allocations could move its buffer to a bad position.
+constexpr size_t FRAME_BUFFER_BYTES = H_RES * V_RES * sizeof(uint16_t);
+constexpr size_t DMA_BURST_BYTES = 64;
+constexpr size_t FRAME_BUFFER_BURST_OFFSET = 32;
+static_assert(FRAME_BUFFER_BURST_OFFSET % CONFIG_ESP32S3_DATA_CACHE_LINE_SIZE == 0,
+              "frame buffer must start on a data cache line");
 
 #elif CONFIG_IDF_TARGET_ESP32P4
 // P4 Guition: backlight controlled via I2C IC at address 0x45, register 0x96
@@ -77,8 +88,8 @@ esp_err_t lcd_init(esp_lcd_panel_handle_t *panel_handle)
     panel_config.data_width = 16;
     panel_config.in_color_format = LCD_COLOR_FMT_RGB565;
     panel_config.out_color_format = LCD_COLOR_FMT_RGB565;
-    panel_config.dma_burst_size = 64;
-    panel_config.num_fbs = 2;
+    panel_config.dma_burst_size = DMA_BURST_BYTES;
+    panel_config.num_fbs = 1;
 #if LCD_RGB_BOUNCE_BUFFER_HEIGHT > 0
     panel_config.bounce_buffer_size_px = H_RES * LCD_RGB_BOUNCE_BUFFER_HEIGHT;
 #else
@@ -125,8 +136,19 @@ esp_err_t lcd_init(esp_lcd_panel_handle_t *panel_handle)
     panel_config.flags.no_fb = 0;
     panel_config.flags.bb_invalidate_cache = 1;
 
+    // Owned by the panel for as long as the firmware runs
+    auto *frame_buffer_block = static_cast<uint8_t *>(
+        heap_caps_aligned_calloc(DMA_BURST_BYTES, 1, FRAME_BUFFER_BURST_OFFSET + FRAME_BUFFER_BYTES,
+                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (frame_buffer_block == nullptr) {
+        ESP_LOGE(TAG, "Failed to allocate the %u byte frame buffer", static_cast<unsigned>(FRAME_BUFFER_BYTES));
+        return ESP_ERR_NO_MEM;
+    }
+    panel_config.user_fbs[0] = frame_buffer_block + FRAME_BUFFER_BURST_OFFSET;
+
     ret = esp_lcd_new_rgb_panel(&panel_config, panel_handle);
     if (ret != ESP_OK) {
+        heap_caps_free(frame_buffer_block);
         ESP_LOGE(TAG, "Failed to install RGB LCD panel driver: %s", esp_err_to_name(ret));
         return ret;
     }
