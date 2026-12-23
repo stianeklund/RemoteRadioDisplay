@@ -1,4 +1,5 @@
 #include "lcd_init.h"
+#include "flash_write_limit.h"
 #include "lcd_config.h"
 #include "driver/gpio.h"
 #include "esp_idf_version.h"
@@ -79,6 +80,12 @@ esp_err_t lcd_init(esp_lcd_panel_handle_t *panel_handle)
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize backlight PWM: %s", esp_err_to_name(ret));
         return ret;
+    }
+
+    // Before the panel runs, so that no flash write can disturb it
+    ret = flash_write_limit_install();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Flash writes not limited, saving may disturb the picture: %s", esp_err_to_name(ret));
     }
 
     ESP_LOGI(TAG, "Install RGB LCD panel driver");

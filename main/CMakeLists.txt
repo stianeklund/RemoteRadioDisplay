@@ -80,6 +80,8 @@ set(COMPONENT_REQUIRES
     "espressif__esp_websocket_client"
     "esp_driver_uart"
     "esp_driver_ledc"
+    "spi_flash"
+    "esp_hal_mspi"
 )
 
 # Target-specific dependencies
