@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "gfx/lcd_init.h" // For backlight enable/disable
 #include "gfx/lvgl_init.h" // For LVGL display functions
+#include "radio/cat_if_frame.h"
 #include "radio/radio_subjects.h" // For LVGL 9 observer subjects
 #include "radio/radio_subject_updater.h" // For async subject updates
 #include "ui/components/ui_power_popup.h" // For UI meta command handling
@@ -773,7 +774,6 @@ void parse_data_command(const char *response) {
     radio_subject_set_int_async(&radio_data_mode_subject, data_mode ? 1 : 0);
 }
 
-#define IF_COMMAND_LENGTH 37 // "IF" + 35 payload characters for TS-590SG (P1-P15)
 #define FREQ_STR_LENGTH 11
 #define RIT_XIT_FREQ_STR_LENGTH 5
 
@@ -895,13 +895,13 @@ void parse_if_command(const char *response) {
     // Check if we have enough characters for "IF" + 35 payload characters (total 37)
     const char *cmd_check = if_start;
     int count = 0;
-    while (*cmd_check && count < IF_COMMAND_LENGTH) {
+    while (*cmd_check && count < kIfFrameLength) {
         cmd_check++;
         count++;
     }
 
-    if (count < IF_COMMAND_LENGTH) {
-        ESP_LOGE(IF_TAG, "Incomplete IF command, received %d chars, expected %d", count, IF_COMMAND_LENGTH);
+    if (count < kIfFrameLength) {
+        ESP_LOGE(IF_TAG, "Incomplete IF command, received %d chars, expected %d", count, kIfFrameLength);
         return;
     }
 
@@ -2650,16 +2650,14 @@ void parse_cat_command(const char *response) {
     // Mark CAT activity for polling manager
     cat_polling_mark_activity();
 
-    // Special case for IF command which may be embedded in other text
+    // An IF frame may follow the remains of another message whose terminator was lost
     if (response[0] == 'I' && response[1] == 'F') {
         parse_if_command(response);
         return;
     }
-    for (size_t i = 1; response[i] != '\0'; ++i) {
-        if (response[i - 1] == 'I' && response[i] == 'F') {
-            parse_if_command(&response[i - 1]);
-            return;
-        }
+    if (const char *if_frame = find_embedded_if_frame(response)) {
+        parse_if_command(if_frame);
+        return;
     }
 
     // Fast command dispatch using hash of first two characters
