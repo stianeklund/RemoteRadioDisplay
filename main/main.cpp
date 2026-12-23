@@ -291,6 +291,10 @@ extern "C" void app_main(void) {
     ESP_LOGI(TAG, "UI initialized");
     log_heap_status("After UI init");
 
+    // The LVGL task is already running, so its timer list must be modified under the lock
+    // (0 = wait forever; these timers are not optional)
+    lvgl_port_lock(0);
+
     // Create LVGL timer for periodic time updates on the UI
     // This timer will call lvgl_periodic_update_time_cb every 1000ms (1 second)
     // The last parameter (user_data) is NULL as it's not needed by the callback
@@ -302,6 +306,7 @@ extern "C" void app_main(void) {
     lv_timer_create(lvgl_subject_drain_cb, 5, NULL);
     ESP_LOGI(TAG, "LVGL subject drain timer created (200Hz)");
     lv_timer_create(pipeline_diagnostics_cb, 10000, NULL);
+    lvgl_port_unlock();
     ESP_LOGI(TAG, "Pipeline diagnostics timer created (10s)");
 
     // Meter the stages after the subject queue: apply, render, and refresh-complete.

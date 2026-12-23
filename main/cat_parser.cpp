@@ -13,7 +13,6 @@
 #include "gfx/lvgl_init.h" // For LVGL display functions
 #include "radio/radio_subjects.h" // For LVGL 9 observer subjects
 #include "radio/radio_subject_updater.h" // For async subject updates
-#include "ui/screens/ui_Screen1.h" // For ui_screen1_update_filter
 #include "ui/components/ui_power_popup.h" // For UI meta command handling
 #include <errno.h>
 #include <ctype.h> // For isdigit
@@ -467,9 +466,6 @@ int parse_filter(const char *response) {
     int filter = response[2] - '0';
     ESP_LOGV(TAG, "Parsed filter: %d", filter);
     radio_subject_set_int_async(&radio_filter_subject, filter);
-
-    // Update UI filter labels directly
-    ui_screen1_update_filter(filter);
     return filter;
 }
 

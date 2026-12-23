@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Apply IDF 6.0 compatibility patches to managed components.
+"""Apply ESP-IDF 6.x compatibility patches to managed components.
 
-Run after `idf.py reconfigure` or fresh clone to re-apply patches that fix
-managed components for ESP-IDF 6.0 API changes.
+Run after `idf.py set-target` or a fresh clone. ESP32-P4 does not compile without
+these patches; ESP32-S3 does not need them. Checked against ESP-IDF 6.1.1.
 
 Usage:
     python patches/apply_patches.py
@@ -52,61 +52,18 @@ HX8394_REPLACEMENTS = [
     ),
 ]
 
-# ── espressif/esp_lvgl_port v2.7.x ─────────────────────────────────────────
-# IDF 6.0: color_space_t, COLOR_TYPE_ID(), COLOR_SPACE_*, COLOR_PIXEL_*
-# replaced with ppa_srm_color_mode_t and PPA_SRM_COLOR_MODE_* enums
-ESP_LVGL_PORT_REPLACEMENTS = [
-    # lcd_ppa.h: config struct fields
-    (
-        "src/common/ppa/lcd_ppa.h",
-        "    color_space_t   color_space;  /*!< Color space of input/output data */\n"
-        "    uint32_t        pixel_format; /*!< Pixel format of input/output data */",
-        "    ppa_srm_color_mode_t srm_cm;  /*!< PPA SRM color mode (e.g. PPA_SRM_COLOR_MODE_RGB565) */",
-    ),
-    # lcd_ppa.c: COLOR_TYPE_ID() call
-    (
-        "src/common/ppa/lcd_ppa.c",
-        "ppa_ctx->color_type_id = COLOR_TYPE_ID(cfg->color_space, cfg->pixel_format);",
-        "ppa_ctx->color_type_id = cfg->srm_cm;",
-    ),
-    # esp_lvgl_port_disp.c: pixel_format variable
-    (
-        "src/lvgl9/esp_lvgl_port_disp.c",
-        "        uint32_t pixel_format = COLOR_PIXEL_RGB565;\n"
-        "        if (disp_cfg->color_format == LV_COLOR_FORMAT_RGB888) {\n"
-        "            pixel_format = COLOR_PIXEL_RGB888;\n"
-        "        }",
-        "        ppa_srm_color_mode_t srm_cm = PPA_SRM_COLOR_MODE_RGB565;\n"
-        "        if (disp_cfg->color_format == LV_COLOR_FORMAT_RGB888) {\n"
-        "            srm_cm = PPA_SRM_COLOR_MODE_RGB888;\n"
-        "        }",
-    ),
-    # esp_lvgl_port_disp.c: PPA config struct fields
-    (
-        "src/lvgl9/esp_lvgl_port_disp.c",
-        "            .color_space = COLOR_SPACE_RGB,\n"
-        "            .pixel_format = pixel_format,",
-        "            .srm_cm = srm_cm,",
-    ),
-]
-
 PATCHES = [
     (
         "waveshare__esp_lcd_hx8394",
         HX8394_REPLACEMENTS,
         "IDF 6.0: color_space -> rgb_ele_order",
     ),
-    (
-        "espressif__esp_lvgl_port",
-        ESP_LVGL_PORT_REPLACEMENTS,
-        "IDF 6.0: color_space_t/COLOR_TYPE_ID -> ppa_srm_color_mode_t",
-    ),
 ]
 
 
 def main():
     all_ok = True
-    print("Applying IDF 6.0 compatibility patches...")
+    print("Applying ESP-IDF 6.x compatibility patches...")
     print(f"Project root: {PROJECT_ROOT}\n")
 
     for component_name, replacements, description in PATCHES:

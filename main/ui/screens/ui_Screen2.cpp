@@ -131,6 +131,7 @@ static ui_macro_editor_t macro_editor = {0};
 // Debounced refresh timer for macro list (avoid flashing when receiving many MXR responses)
 static TimerHandle_t macro_refresh_timer = NULL;
 static const uint32_t MACRO_REFRESH_DEBOUNCE_MS = 100;  // Wait 100ms after last update before refresh
+static const uint32_t MACRO_REFRESH_LOCK_TIMEOUT_MS = 20;
 
 // Theme colors for menu icons (from ui_Screen1.c)
 #define COLOR_AQUA_LIGHT     0x2DD6C7  // middle icon glow
@@ -3418,11 +3419,17 @@ static void macro_refresh_async_cb(void *user_data) {
 
 // Timer callback for debounced macro refresh - schedules work on LVGL task
 static void macro_refresh_timer_cb(TimerHandle_t timer) {
-    (void)timer;
     ESP_LOGD(TAG, "Debounced macro refresh triggered");
     // Don't call ui_macro_refresh_list() directly - timer task has small stack
-    // Schedule on LVGL task which has proper stack space for UI work
+    // Schedule on LVGL task which has proper stack space for UI work.
+    // lv_async_call() edits the LVGL timer list, so it needs the lock. Keep the wait short
+    // (all FreeRTOS timers share this task) and go another debounce period if LVGL is busy.
+    if (!lvgl_port_lock(MACRO_REFRESH_LOCK_TIMEOUT_MS)) {
+        xTimerStart(timer, 0);
+        return;
+    }
     lv_async_call(macro_refresh_async_cb, NULL);
+    lvgl_port_unlock();
 }
 
 void ui_macro_request_refresh(void)

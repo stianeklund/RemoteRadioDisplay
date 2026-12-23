@@ -3,15 +3,15 @@ targets:
 - esp32s3
 - esp32p4
 dependencies:
-  lvgl/lvgl: ^9.2.0
-  espressif/esp_lvgl_port: ^2.4.0
-  idf: '>=5.5'
+  lvgl/lvgl: ~9.6.1
+  espressif/esp_lvgl_port: ~2.9.3
+  idf: '>=6.1.1'
   espressif/cjson: '*'
   espressif/esp_lcd_touch_gt911: '>=1.1.0'
   espressif/esp_websocket_client: '>=1.0.0'
   espressif/mdns: '*'
   waveshare/esp_lcd_hx8394:
-    version: "^1.0.0"
+    version: "~1.0.3"  # patched, see patches/apply_patches.py
     rules:
       - if: "idf_version >=5.3"
       - if: "target in [esp32p4]"

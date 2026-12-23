@@ -11,6 +11,7 @@
 #include "task_handles.h" // For task handle getter declarations
 #include "memory_monitor.h" // For hardware health monitoring
 #include "esp_timer.h" // For timestamp monitoring
+#include <algorithm>
 #include <atomic>
 
 #define BUF_SIZE (4096)  // Increased from 1024 to prevent interrupt watchdog timeouts
@@ -176,7 +177,6 @@ void uart_tx_task(void *pvParameters) {
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     
     uart_tx_item_t tx_item;
-    uint32_t consecutive_empty_cycles = 0;
     uint32_t watchdog_feed_count = 0;
 
     auto feed_watchdog = [&watchdog_feed_count]() {
@@ -193,9 +193,8 @@ void uart_tx_task(void *pvParameters) {
             ESP_LOGD(TAG, "UART TX watchdog feeds: %lu", watchdog_feed_count);
         }
         
-        // **DEADLOCK PREVENTION**: Use shorter timeouts and monitor queue activity
-        if (xQueueReceive(uart_tx_queue, &tx_item, pdMS_TO_TICKS(100))) {  // Reduced to 100ms for better responsiveness
-            consecutive_empty_cycles = 0; // Reset counter on successful receive
+        // The timeout only bounds the watchdog feed interval; a queued message wakes the task at once
+        if (xQueueReceive(uart_tx_queue, &tx_item, pdMS_TO_TICKS(100))) {
             record_dequeue_age(s_tx_metrics, tx_item.queued_at_us);
             
             // Feed watchdog before potentially blocking UART write
@@ -203,32 +202,6 @@ void uart_tx_task(void *pvParameters) {
             
             uart_write_bytes(s_uart_port, tx_item.data, tx_item.len);
             // No free needed as data is part of tx_item structure
-        } else {
-            // No message received within 500ms
-            consecutive_empty_cycles++;
-            
-            // Feed watchdog during idle periods to prevent timeout
-            feed_watchdog();
-            
-            if (consecutive_empty_cycles >= 20) { // 10 seconds of no activity (20 * 500ms)
-                ESP_LOGV(TAG, "UART TX task idle for %lu cycles (%.1fs) - potential deadlock condition", 
-                         consecutive_empty_cycles, consecutive_empty_cycles * 0.5f);
-                
-                // Check if we're in a deadlock scenario and yield more aggressively
-                if (consecutive_empty_cycles >= 60) { // 30 seconds of complete inactivity (60 * 500ms)
-                    ESP_LOGV(TAG, "UART TX task idle for %.1fs - performing yield",
-                             consecutive_empty_cycles * 0.5f);
-                    
-                    // Feed watchdog before delay
-                    feed_watchdog();
-                    
-                    vTaskDelay(pdMS_TO_TICKS(1000)); // Yield for 1 second to break potential deadlock
-                    consecutive_empty_cycles = 0; // Reset to prevent continuous delays
-                    
-                    // Feed watchdog after recovery
-                    feed_watchdog();
-                }
-            }
         }
     }
 }
@@ -289,7 +262,6 @@ void uart_write_message_handler(void *arg, void *data) {
     }
 }
 #define READ_BUFFER_SIZE 256
-#define CAT_CMD_TIMEOUT_MS 50   // Optimized from 100ms to 50ms for better responsiveness
 
 // Create a command processing queue to offload parsing from the UART task
 static QueueHandle_t cat_cmd_queue = NULL;
@@ -500,8 +472,10 @@ void read_uart(void *pvParameters) {
         // Attempt UART read with timeout and watchdog protection before potentially blocking call
         feed_watchdog();
 
-        // Streamlined UART read with reduced overhead
-        int len = uart_read_bytes(s_uart_port, data, READ_BUFFER_SIZE - 1, pdMS_TO_TICKS(CAT_CMD_TIMEOUT_MS));
+        // Take only what is already buffered. Asking for more makes uart_read_bytes() wait out
+        // its timeout for the missing bytes, which delays complete commands by that long.
+        const size_t read_len = std::min<size_t>(uart_buffered_len, READ_BUFFER_SIZE - 1);
+        int len = uart_read_bytes(s_uart_port, data, read_len, 0);
 
         if (len > 0) {
             retry_count = 0;  // Reset retry count on successful read

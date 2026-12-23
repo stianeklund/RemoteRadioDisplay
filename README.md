@@ -34,7 +34,7 @@ Both boards use 16+ MB flash and PSRAM. The ESP32-P4 board includes an ESP32-C6 
 
 ## Prerequisites
 
-- [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/) v5.5 or newer
+- [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/) v6.1.1 or newer
 - Kenwood TS-590SG (or compatible CAT rig) on the CAT UART
 - Optional: network access to the antenna controller service
 
@@ -48,11 +48,30 @@ idf.py flash monitor
 
 # ESP32-P4
 idf.py set-target esp32p4
+python patches/apply_patches.py   # fixes the HX8394 driver for ESP-IDF 6.x
 idf.py build
 idf.py flash monitor
 ```
 
 Target-specific configuration is handled automatically via `sdkconfig.defaults.esp32s3` and `sdkconfig.defaults.esp32p4`.
+
+If an `sdkconfig` from before LVGL 9.6 fails to build with "LV_ASSERT_HANDLER_INCLUDE is deprecated", set `CONFIG_LV_ASSERT_HANDLER_INCLUDE=""` in it.
+
+## Display Stability (ESP32-S3)
+
+The panel is refreshed continuously from external PSRAM. If the PSRAM falls behind, the panel receives late data and the picture jumps sideways. Two settings in the project deal with this:
+
+- **Frame buffer position** (`main/gfx/lcd_init.cpp`): the buffer must start 32 bytes into a 64-byte block, with 64-byte DMA bursts. The app allocates it itself because the RGB driver only aligns to 32 bytes, so any change to earlier allocations could move it to a bad position.
+- **`CONFIG_LCD_RGB_RESTART_IN_VSYNC=y`**: limits any remaining slip to a single frame.
+
+Measured on ESP-IDF 6.1.1 with LVGL 9.5.0 (LVGL 9.6.1 gave 0 and 110-115) and the menus in constant use, as late frames per 50 seconds (about 1950 frames):
+
+| Start within the 64-byte block | Late frames |
+|---|---|
+| 32 bytes | 0, 0, 0 |
+| 0 bytes | 116, 106, 111 |
+
+An offset of 48 bytes and DMA bursts of 16 or 32 bytes were also bad. These did not solve it: bounce buffers, a 14 MHz pixel clock, and a 32 KB instruction cache. Why the position matters this much is not known.
 
 ## Project Structure
 

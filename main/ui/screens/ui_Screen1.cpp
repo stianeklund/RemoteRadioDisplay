@@ -52,25 +52,6 @@ static void update_nb_button_label() {
     }
 }
 
-// Global variable to track current filter state
-static int current_filter = 1; // Default to Filter A (FL1)
-
-static void update_filter_labels() {
-    if (!lv_obj_is_valid(ui_IfFilterALabel) || !lv_obj_is_valid(ui_IfFilterBLabel)) return;
-
-    // Hide both filter labels
-    lv_obj_add_flag(ui_IfFilterALabel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(ui_IfFilterBLabel, LV_OBJ_FLAG_HIDDEN);
-}
-
-// Public function to update filter display based on CAT parser input
-void ui_screen1_update_filter(int filter_value) {
-    if (filter_value >= 1 && filter_value <= 2) {
-        current_filter = filter_value;
-        update_filter_labels();
-    }
-}
-
 // Blues (variants on your primary 0x2095F6)
 #define COLOR_ARGENTINIAN_BLUE   0x4DAAFF  // lighter, for hovers or highlights
 #define COLOR_AZUL    0x006BB3  // darker, for pressed states
@@ -2394,15 +2375,15 @@ void ui_event_IfFilter(lv_event_t *e) {
 
     if (event_code == LV_EVENT_CLICKED) {
         // Toggle between Filter A (1) and Filter B (2)
-        int new_filter = (current_filter == 1) ? 2 : 1;
+        int new_filter = (lv_subject_get_int(&radio_filter_subject) == 2) ? 1 : 2;
         
         // Send FL command to radio
         char fl_command[8];
         snprintf(fl_command, sizeof(fl_command), "FL%d;", new_filter);
         uart_write_message(fl_command);
         
-        // Update UI immediately (will also be updated when radio responds with FL command)
-        ui_screen1_update_filter(new_filter);
+        // Update state immediately (will also be updated when radio responds with FL command)
+        lv_subject_set_int(&radio_filter_subject, new_filter);
     }
 }
 

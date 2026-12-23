@@ -67,8 +67,6 @@ extern void ui_event_IfFilter(lv_event_t * e);
 extern lv_obj_t * ui_IfFilter;
 extern lv_obj_t * ui_IfFilterALabel;
 extern lv_obj_t * ui_IfFilterBLabel;
-// Function to update filter display from CAT parser
-extern void ui_screen1_update_filter(int filter_value);
 extern void ui_event_RxTxLabel(lv_event_t * e);
 extern lv_obj_t * ui_RxTxLabel;
 extern void ui_event_PreAmpButton(lv_event_t * e);
