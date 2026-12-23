@@ -94,8 +94,8 @@ static void display_render_event_cb(lv_event_t *e) {
     }
 }
 
-static void pipeline_diagnostics_cb(lv_timer_t *timer) {
-    (void) timer;
+// Console output blocks the caller until it is sent, so this must not run in the LVGL task.
+static void log_pipeline_diagnostics(void) {
     const uart_pipeline_queue_stats_t tx = uart_reset_tx_queue_stats();
     const uart_pipeline_queue_stats_t parser = uart_reset_parser_queue_stats();
     const radio_subject_queue_stats_t subjects = radio_subject_reset_queue_stats();
@@ -305,9 +305,7 @@ extern "C" void app_main(void) {
     // Runs at 200Hz (5ms) for minimal latency on VFO updates from CAT parser, websocket, etc.
     lv_timer_create(lvgl_subject_drain_cb, 5, NULL);
     ESP_LOGI(TAG, "LVGL subject drain timer created (200Hz)");
-    lv_timer_create(pipeline_diagnostics_cb, 10000, NULL);
     lvgl_port_unlock();
-    ESP_LOGI(TAG, "Pipeline diagnostics timer created (10s)");
 
     // Meter the stages after the subject queue: apply, render, and refresh-complete.
     lv_display_t *diag_disp = lvgl_get_display();
@@ -702,24 +700,15 @@ void stack_monitoring_task(void *pvParameters) {
             }
         }
 
-        // LVGL Memory Monitoring - skip if we can't get mutex quickly
-        if (lvgl_port_lock(5)) {  // 5ms timeout
-            ESP_LOGI(TAG, "--- LVGL Memory ---");
-            // Note: lv_mem_monitor removed in LVGL 9, use heap stats instead
-            size_t lvgl_free = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
-            ESP_LOGI(TAG, "Heap free: %u bytes", (unsigned int)lvgl_free);
-            lvgl_port_unlock();
-        } else {
-            ESP_LOGI(TAG, "LVGL Memory: Skipped (mutex busy)");
-        }
-
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "Memory: Free=%luKB, Min=%luKB",
                  esp_get_free_heap_size()/1024, esp_get_minimum_free_heap_size()/1024);
         ESP_LOGI(TAG, "=== Memory Monitor Cycle Complete, sleeping for 120s ===");
 
-        // Sleep for 120 seconds before next monitoring cycle
-        // Task health monitoring runs every 30s in the main loop above
-        vTaskDelay(pdMS_TO_TICKS(120000));
+        // Pipeline statistics every 10 s while waiting 120 s for the next monitoring cycle
+        for (int i = 0; i < 12; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(10000));
+            log_pipeline_diagnostics();
+        }
     }
 }

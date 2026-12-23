@@ -687,10 +687,8 @@ static void stop_ai_status_monitoring(void) {
 }
 
 static void agc_query_timer_cb(lv_timer_t *timer) {
-    LV_UNUSED(timer);
-
     if (!agc_query_active || agc_state_known) {
-        safe_lv_timer_pause(timer_agc_query);
+        lv_timer_pause(timer);
         return;
     }
 
@@ -724,9 +722,10 @@ static void start_agc_query(void) {
     }
 }
 
+// Called from the CAT parser task: must not wait for the LVGL lock, which is held while
+// drawing. The timer pauses itself on its next tick.
 static void stop_agc_query(void) {
     agc_query_active = false;
-    safe_lv_timer_pause(timer_agc_query);
 }
 
 // Periodic state refresh callback - triggers every 5 minutes
@@ -788,14 +787,17 @@ static void start_boot_sequence(void) {
     }
 }
 
+// Called from the CAT parser task: must not wait for the LVGL lock, which is held while
+// drawing. The timer pauses itself on its next tick.
 static void stop_boot_sequence(void) {
-    safe_lv_timer_pause(boot_seq_timer);
     boot_seq_running = false;
 }
 
 static void boot_seq_timer_cb(lv_timer_t *timer) {
-    LV_UNUSED(timer);
-    if (!boot_seq_running) return;
+    if (!boot_seq_running) {
+        lv_timer_pause(timer);
+        return;
+    }
     if (boot_seq_index >= boot_sequence_len) {
         stop_boot_sequence();
         boot_seq_done = true;

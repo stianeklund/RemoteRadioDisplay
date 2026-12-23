@@ -168,14 +168,14 @@ static uint8_t get_current_lowcut_index() {
 static void set_highcut_index(uint8_t idx) {
     // TODO: Implement actual high-cut filter setting
     g_current_highcut_index = idx;
-    ESP_LOGI(TAG, "Set high-cut index to: %u", idx);
+    ESP_LOGD(TAG, "Set high-cut index to: %u", idx);
     radio_subject_set_int_async(&radio_sh_filter_subject, idx);
 }
 
 static void set_lowcut_index(uint8_t idx) {
     // TODO: Implement actual low-cut filter setting
     g_current_lowcut_index = idx;
-    ESP_LOGI(TAG, "Set low-cut index to: %u", idx);
+    ESP_LOGD(TAG, "Set low-cut index to: %u", idx);
     radio_subject_set_int_async(&radio_sl_filter_subject, idx);
 }
 
@@ -674,7 +674,7 @@ bool parse_nb_status(const char *response) {
     if (mode_char >= '0' && mode_char <= '3') {
         nb_mode = mode_char - '0'; // 0=OFF, 1=NB1, 2=NB2, 3=NB3
     }
-    ESP_LOGI(TAG, "NB command received: \"%s\" -> mode=%d", response, nb_mode);
+    ESP_LOGD(TAG, "NB command received: \"%s\" -> mode=%d", response, nb_mode);
     radio_subject_set_int_async(&radio_nb_subject, nb_mode);
     return nb_mode > 0;
 }
@@ -1718,7 +1718,7 @@ void parse_fr_ft_command(const char *response) {
  * @return the parsed index (0–99), or 0 on error or for a pure-read query
  */
 uint8_t parse_sh_sl(const char *response, bool isHigh) {
-    ESP_LOGI(TAG, "parse_sh_sl called: \"%s\", isHigh=%d", response, isHigh);
+    ESP_LOGD(TAG, "parse_sh_sl called: \"%s\", isHigh=%d", response, isHigh);
     const char *p = response;
     size_t len = strlen(response);
 
@@ -2422,7 +2422,7 @@ void parse_mr_command(const char *response) {
     g_memory_channel_data.name[sizeof(g_memory_channel_data.name) - 1] = '\0';
     g_memory_channel_data.valid = true;
 
-    ESP_LOGI(TAG, "Parsed MR: ch=%d freq=%lu mode=%d name='%s'",
+    ESP_LOGD(TAG, "Parsed MR: ch=%d freq=%lu mode=%d name='%s'",
              channel, (unsigned long)frequency, mode, name);
 
     // Copy data to subject buffer and notify observers
@@ -2565,7 +2565,7 @@ static void parse_mx_command(const char *response) {
             // Update UI cache and request debounced refresh
             ui_macro_set_cached(id, name, commands);
             ui_macro_request_refresh();
-            ESP_LOGI(TAG, "MXR: Cached macro %d (%s)", id, name);
+            ESP_LOGD(TAG, "MXR: Cached macro %d (%s)", id, name);
         }
 
     } else if (subcmd == 'A') {
@@ -2717,7 +2717,6 @@ void parse_cat_command(const char *response) {
             parse_att(response);
             break;
         case ((uint16_t) 'N' << 8) | 'B': // NB
-            ESP_LOGI(TAG, "Dispatching NB command: \"%s\"", response);
             parse_nb_status(response);
             break;
         case ((uint16_t) 'N' << 8) | 'R': // NR
@@ -2784,11 +2783,9 @@ void parse_cat_command(const char *response) {
             parse_xi_command(response);
             break;
         case ((uint16_t) 'S' << 8) | 'H': // SH
-            ESP_LOGI(TAG, "Dispatching SH command: \"%s\"", response);
             parse_sh_sl(response, true); // true for isHigh
             break;
         case ((uint16_t) 'S' << 8) | 'L': // SL
-            ESP_LOGI(TAG, "Dispatching SL command: \"%s\"", response);
             parse_sh_sl(response, false); // false for isHigh (low-cut)
             break;
         case ((uint16_t) 'F' << 8) | 'W': // FW
@@ -2810,7 +2807,7 @@ void parse_cat_command(const char *response) {
             if (response[2] == 'P' && response[3] == 'C') {
                 // UIPC - Power Control
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIPC received: value=%d", value);
+                ESP_LOGD(TAG, "UIPC received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_POWER) {
                     ui_power_popup_set_value(value);
@@ -2821,7 +2818,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'M' && response[3] == 'L') {
                 // UIML - TX Monitor Level
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIML received: value=%d", value);
+                ESP_LOGD(TAG, "UIML received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_CARRIER_LEVEL) {
                     ui_power_popup_set_value(value);
@@ -2832,7 +2829,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'C' && response[3] == 'G') {
                 // UICG - CW Carrier Level (0-100%)
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UICG received: value=%d%%", value);
+                ESP_LOGD(TAG, "UICG received: value=%d%%", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_CW_CARRIER_LEVEL) {
                     ui_power_popup_set_value(value);
@@ -2843,7 +2840,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'K' && response[3] == 'S') {
                 // UIKS - CW Keying Speed (4-60 WPM)
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIKS received: value=%d WPM", value);
+                ESP_LOGD(TAG, "UIKS received: value=%d WPM", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_KEYING_SPEED) {
                     ui_power_popup_set_value(value);
@@ -2854,7 +2851,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'R' && response[3] == 'L') {
                 // UIRL - NR1 Level
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIRL received: value=%d", value);
+                ESP_LOGD(TAG, "UIRL received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_NR_LEVEL) {
                     ui_power_popup_set_value(value);
@@ -2865,7 +2862,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'R' && response[3] == 'S') {
                 // UIRS - NR2 SPAC Speed
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIRS received: value=%d", value);
+                ESP_LOGD(TAG, "UIRS received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_NR2_SPEED) {
                     ui_power_popup_set_value(value);
@@ -2876,7 +2873,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'N' && response[3] == 'L') {
                 // UINL - NB Level
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UINL received: value=%d", value);
+                ESP_LOGD(TAG, "UINL received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_NB_LEVEL) {
                     ui_power_popup_set_value(value);
@@ -2887,7 +2884,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'P' && response[3] == 'I') {
                 // UIPI - Processor Input Level
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIPI received: value=%d", value);
+                ESP_LOGD(TAG, "UIPI received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_PROC_INPUT_LEVEL) {
                     ui_power_popup_set_value(value);
@@ -2898,7 +2895,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'P' && response[3] == 'O') {
                 // UIPO - Processor Output Level
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIPO received: value=%d", value);
+                ESP_LOGD(TAG, "UIPO received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_PROC_OUTPUT_LEVEL) {
                     ui_power_popup_set_value(value);
@@ -2909,7 +2906,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'D' && response[3] == 'A') {
                 // UIDA - Data Mode
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIDA received: value=%d", value);
+                ESP_LOGD(TAG, "UIDA received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_DATA_MODE) {
                     ui_power_popup_set_value(value);
@@ -2920,7 +2917,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'N' && response[3] == 'F') {
                 // UINF - Notch Frequency
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UINF received: value=%d", value);
+                ESP_LOGD(TAG, "UINF received: value=%d", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_NOTCH_FREQUENCY) {
                     ui_power_popup_set_value(value);
@@ -2931,7 +2928,7 @@ void parse_cat_command(const char *response) {
             } else if (response[2] == 'I' && response[3] == 'S') {
                 // UIIS - IF Shift (0-9999 Hz)
                 int value = atoi(response + 4);
-                ESP_LOGI(TAG, "UIIS received: value=%d Hz", value);
+                ESP_LOGD(TAG, "UIIS received: value=%d Hz", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_IF_SHIFT) {
                     ui_power_popup_set_value(value);
@@ -2943,7 +2940,7 @@ void parse_cat_command(const char *response) {
                 // UIRI - RIT/XIT Offset (-9999 to +9999 Hz)
                 // Format: UIRI+NNNN; or UIRI-NNNN;
                 int value = atoi(response + 4);  // atoi handles signed values
-                ESP_LOGI(TAG, "UIRI received: value=%+d Hz", value);
+                ESP_LOGD(TAG, "UIRI received: value=%+d Hz", value);
                 if (ui_power_popup_is_visible() &&
                     ui_power_popup_get_type() == UI_CONTROL_RIT_XIT_OFFSET) {
                     ui_power_popup_set_value(value);
@@ -2979,14 +2976,14 @@ void parse_cat_command(const char *response) {
                             uint8_t level_u8 = (uint8_t) level;
                             lcd_set_backlight_level(level_u8);
                             screensaver_update_backlight(level_u8);
-                            ESP_LOGI(TAG, "UIBL set level: %d", level);
+                            ESP_LOGD(TAG, "UIBL set level: %d", level);
                         }
                     }
                 }
             } else if (response[2] == 'M' && response[3] == 'N') {
                 // UIMN - Menu State (0=hide, 1=show)
                 int state = atoi(response + 4);
-                ESP_LOGI(TAG, "UIMN received: state=%d", state);
+                ESP_LOGD(TAG, "UIMN received: state=%d", state);
                 if (state == 0) {
                     ui_power_popup_hide();
                 }
@@ -3023,7 +3020,7 @@ void parse_cat_command(const char *response) {
                     char reply[8];
                     snprintf(reply, sizeof(reply), "UIPS%d;", is_awake ? 1 : 0);
                     (void) uart_write_raw(reply, strlen(reply));
-                    ESP_LOGI(TAG, "UIPS query answered: %s", reply);
+                    ESP_LOGD(TAG, "UIPS query answered: %s", reply);
                 } else if (payload[0] == '1') {
                     // Panel activity detected - wake screensaver and reset idle timer
                     // Rate limit logging to avoid spam during active tuning
