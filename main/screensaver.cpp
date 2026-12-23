@@ -38,6 +38,7 @@ static struct {
 static void screensaver_check_cb(lv_timer_t *timer);
 static void screensaver_activate(void);
 static void screensaver_deactivate(void);
+static void screensaver_overlay_pressed_cb(lv_event_t *e);
 static void screensaver_tx_status_observer_cb(lv_observer_t *observer, lv_subject_t *subject);
 
 /**
@@ -75,6 +76,7 @@ static void screensaver_activate(void) {
     lv_obj_set_style_radius(g_screensaver.overlay_screen, 0, 0);
     lv_obj_remove_flag(g_screensaver.overlay_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(g_screensaver.overlay_screen, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(g_screensaver.overlay_screen, screensaver_overlay_pressed_cb, LV_EVENT_PRESSED, NULL);
 
     // Move to front
     lv_obj_move_foreground(g_screensaver.overlay_screen);
@@ -113,6 +115,17 @@ static void screensaver_deactivate(void) {
 
     // Notify panel that display is now awake
     (void) uart_write_raw("UIPS1;", 6);
+}
+
+/**
+ * @brief Wake as soon as the overlay is touched, without waiting for the 1 Hz check
+ *
+ * LVGL ignores the rest of a touch whose object is deleted, so the waking tap does not
+ * reach the controls underneath.
+ */
+static void screensaver_overlay_pressed_cb(lv_event_t *e) {
+    LV_UNUSED(e);
+    screensaver_deactivate();
 }
 
 /**
