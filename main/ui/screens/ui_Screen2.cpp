@@ -151,7 +151,7 @@ static bool xvtr_offset_mix_enabled = false;
 // Static variable to track Transverter (UIXD) enabled state
 static bool transverter_enabled = false;
 
-// Static variable to track Auto IF Filter B on Split+CW (UIAF) enabled state
+// Static variable to track Auto IF Filter B on Split+CW (UIFF) enabled state
 static bool auto_filter_b_split_cw_enabled = false;
 
 // Static variable to track Panel Data (UIDE) enabled state (default: enabled)
@@ -590,7 +590,7 @@ void ui_set_transverter_enabled(bool enabled) {
     ESP_LOGD("UI_Screen2", "Transverter state updated from CAT: %s", enabled ? "ON" : "OFF");
 }
 
-// Event handler for Auto IF Filter B on Split+CW toggle (sends UIAF to ARCI)
+// Event handler for Auto IF Filter B on Split+CW toggle (sends UIFF to ARCI)
 // The filter switching itself is performed by ARCI; this only carries the preference.
 static void ui_event_AutoFilterBSplitCwSwitch(lv_event_t * e)
 {
@@ -605,8 +605,8 @@ static void ui_event_AutoFilterBSplitCwSwitch(lv_event_t * e)
 
         save_current_settings();
 
-        // Send UIAF command to ARCI firmware (ARCI does not persist this itself)
-        const char *cmd = is_checked ? "UIAF1;" : "UIAF0;";
+        // Send UIFF command to ARCI firmware (ARCI does not persist this itself)
+        const char *cmd = is_checked ? "UIFF1;" : "UIFF0;";
         uart_write_message(cmd);
 
         ESP_LOGI("UI_Screen2", "Auto IF Filter B on Split+CW toggled: %s (sent %s to ARCI)",
@@ -924,7 +924,7 @@ static void ui_transverter_enabled_observer_cb(lv_observer_t *observer, lv_subje
     ui_set_transverter_enabled(enabled != 0);
 }
 
-// LVGL 9 observer callback for Auto IF Filter B on Split+CW toggle updates (UIAF confirmation)
+// LVGL 9 observer callback for Auto IF Filter B on Split+CW toggle updates (UIFF confirmation)
 static void ui_auto_filter_b_split_cw_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
     LV_UNUSED(observer);
     bool enabled = lv_subject_get_int(subject) != 0;
@@ -1283,7 +1283,7 @@ void ui_event_PepToggleSwitch(lv_event_t * e)
 static void auto_filter_b_restore_timer_cb(lv_timer_t* timer) {
     const bool *enabled = (const bool*)lv_timer_get_user_data(timer);
 
-    const char *cmd = *enabled ? "UIAF1;" : "UIAF0;";
+    const char *cmd = *enabled ? "UIFF1;" : "UIFF0;";
     esp_err_t ret = uart_write_message(cmd);
     if (ret != ESP_OK) {
         ESP_LOGW("UI_Settings", "Failed to restore auto filter B on split+CW: %s", esp_err_to_name(ret));
@@ -1729,7 +1729,7 @@ void ui_Screen2_screen_init(void) {
     ui_TransverterButton = lv_obj_get_child(row_transverter, -1); // Get the switch from the container
     lv_obj_add_event_cb(ui_TransverterButton, ui_event_TransverterButton_clicked, LV_EVENT_VALUE_CHANGED, NULL);
 
-    // Auto IF Filter B on Split+CW (UIAF) - handled entirely by ARCI
+    // Auto IF Filter B on Split+CW (UIFF) - handled entirely by ARCI
     lv_obj_t *row_auto_filter_b = create_switch(sec_cat, NULL, "Auto IF Filter B on Split+CW", false);
     ui_AutoFilterBSplitCwSwitch = lv_obj_get_child(row_auto_filter_b, -1); // Get the switch from the container
     lv_obj_add_event_cb(ui_AutoFilterBSplitCwSwitch, ui_event_AutoFilterBSplitCwSwitch, LV_EVENT_VALUE_CHANGED, NULL);
@@ -1896,7 +1896,7 @@ void ui_Screen2_screen_init(void) {
     // Transverter toggle updates
     lv_subject_add_observer_obj(&radio_transverter_enabled_subject, ui_transverter_enabled_observer_cb, ui_Screen2, NULL);
 
-    // Auto IF Filter B on Split+CW toggle updates (UIAF confirmation from ARCI)
+    // Auto IF Filter B on Split+CW toggle updates (UIFF confirmation from ARCI)
     lv_subject_add_observer_obj(&radio_auto_filter_b_split_cw_subject, ui_auto_filter_b_split_cw_observer_cb, ui_Screen2, NULL);
 
     // Antenna status updates
