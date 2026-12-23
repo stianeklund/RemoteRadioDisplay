@@ -8,6 +8,7 @@
 #include "../../gfx/lcd_init.h"
 #include "../../radio/radio_subjects.h"  // LVGL 9 native observer subjects
 #include "../../antenna_control.h"
+#include "../../antenna_link.h"
 #include "../../websocket_client.h"
 #include "../../uart.h"  // For uart_write_message
 #include "../../screensaver.h"  // For screensaver control
@@ -141,25 +142,8 @@ static const uint32_t MACRO_REFRESH_LOCK_TIMEOUT_MS = 20;
 #define COLOR_ARGENTINIAN_BLUE   0x4DAAFF  // lighter, for hovers or highlights
 #define COLOR_PURPLE_ACCENT      0x9C27B0  // for antenna menu icon
 
-// Settings tracking for save-on-exit
-typedef struct {
-    bool xvtr_offset_mix_enabled;
-    bool cat_polling_enabled;
-    cat_ai_mode_t ai_mode;
-    bool peak_hold_enabled;
-    uint32_t peak_hold_duration_ms;
-    bool pep_enabled;
-    bool smeter_averaging_enabled;
-    bool antenna_switch_enabled;
-    bool wake_on_tx_enabled;
-    bool auto_filter_b_split_cw_enabled;
-    bool settings_changed;
-} ui_settings_state_t;
-
-static ui_settings_state_t current_settings = {0};
-
-// FreeRTOS queue for NVS operations (LCD sync fixed via sdkconfig)
-static QueueHandle_t nvs_save_queue = NULL;
+// The settings as they are now, saved whenever one changes
+static user_settings_t current_settings = {};
 
 // Static variable to track XVTR offset mix toggle state
 static bool xvtr_offset_mix_enabled = false;
@@ -217,7 +201,6 @@ static void ui_event_RadioMenuSlider(lv_event_t * e);
 static void ui_event_AntennaButton_clicked(lv_event_t * e);
 static void ui_update_antenna_button_states(int current_antenna, const uint8_t* available_antennas, int available_count);
 static void back_event_handler(lv_event_t * e);
-static void queue_settings_save(void);
 static void ui_update_cw_sidetone_display(int value);
 static void ui_update_cw_pitch_display(int value);
 static void ui_send_ex_menu_value(uint16_t menu, int value, int max_val);
@@ -477,55 +460,10 @@ static void ui_send_ex_menu_value(uint16_t menu, int value, int max_val)
     uart_write_message(cmd);
 }
 
-// No-op callback - all initialization now done synchronously
-/* Commented out - not used
-static void post_screen2_init_cb(lv_timer_t *t) {
-    LV_UNUSED(t);
-    // All initialization is now done synchronously in ui_Screen2_screen_init
-    // This callback is no longer needed but kept for compatibility
-}
-*/
-
-// FreeRTOS task for batched NVS operations
-// Runs on low priority to minimize impact on display
-// ESP32-S3 RGB LCD has known issue with display corruption during flash writes
-// See: https://github.com/espressif/esp-idf/issues/10010
-static void nvs_save_task(void *pvParameter) {
-    ui_settings_state_t settings_to_save;
-
-    while (1) {
-        // Wait for settings to save
-        if (xQueueReceive(nvs_save_queue, &settings_to_save, portMAX_DELAY)) {
-            ESP_LOGI("NVS_SAVE_TASK", "Saving batched settings to NVS...");
-
-            // Save antenna switch setting
-            esp_err_t ret = settings_save_antenna_switch(settings_to_save.antenna_switch_enabled);
-            if (ret != ESP_OK) {
-                ESP_LOGW("NVS_SAVE_TASK", "Failed to save antenna switch: %s", esp_err_to_name(ret));
-            }
-
-            // Add other settings saves here as needed
-            // ret = settings_save_xvtr_offset_mix(settings_to_save.xvtr_offset_mix_enabled);
-            // ret = settings_save_cat_polling(settings_to_save.cat_polling_enabled);
-            // etc.
-
-            ESP_LOGI("NVS_SAVE_TASK", "Batched settings save completed");
-        }
-    }
-}
-
-// Queue settings for background save
-static void queue_settings_save(void) {
-    if (!current_settings.settings_changed || nvs_save_queue == NULL) {
-        return;
-    }
-    
-    // Send copy of current settings to background task
-    if (xQueueSend(nvs_save_queue, &current_settings, 0) == pdTRUE) {
-        current_settings.settings_changed = false;
-        ESP_LOGI("UI_Screen2", "Settings queued for background save");
-    } else {
-        ESP_LOGW("UI_Screen2", "Failed to queue settings save");
+static void save_current_settings(void) {
+    esp_err_t ret = settings_request_save(&current_settings);
+    if (ret != ESP_OK) {
+        ESP_LOGW("UI_Screen2", "Settings save not scheduled: %s", esp_err_to_name(ret));
     }
 }
 
@@ -535,7 +473,6 @@ void ui_event_ReturnToScreen1Button(lv_event_t * e)
     lv_event_code_t event_code = lv_event_get_code(e);
 
     if(event_code == LV_EVENT_CLICKED) {
-        // NVS save disabled - just return to Screen1
         _ui_screen_change(&ui_Screen1, LV_SCR_LOAD_ANIM_NONE, 0, 0, &ui_Screen1_screen_init);
     }
 }
@@ -558,6 +495,12 @@ static void event_handler_brightness_slider(lv_event_t * e)
     
     // lcd_set_backlight_level is declared in gfx/lcd_init.h, which is included via ../ui.h
     lcd_set_backlight_level(brightness_level);
+
+    // Off is not kept, or the display would start up black
+    if (brightness_level > 0) {
+        current_settings.brightness = brightness_level;
+        save_current_settings();
+    }
 }
 
 // Event handler for XVTR offset mix toggle button
@@ -570,6 +513,8 @@ static void ui_event_PlaceholderButton1_clicked(lv_event_t * e)
         bool is_checked = lv_obj_has_state(switch_obj, LV_STATE_CHECKED);
 
         xvtr_offset_mix_enabled = is_checked;
+        current_settings.xvtr_offset_mix_enabled = is_checked;
+        save_current_settings();
 
         ESP_LOGI("UI_Screen2", "XVTR Offset Mix toggled: %s (local offset application)",
                  is_checked ? "ON" : "OFF");
@@ -658,10 +603,7 @@ static void ui_event_AutoFilterBSplitCwSwitch(lv_event_t * e)
         auto_filter_b_split_cw_enabled = is_checked;
         current_settings.auto_filter_b_split_cw_enabled = is_checked;
 
-        esp_err_t ret = settings_save_auto_filter_b_split_cw(is_checked);
-        if (ret != ESP_OK) {
-            ESP_LOGW("UI_Screen2", "Failed to save auto filter B on split+CW setting: %s", esp_err_to_name(ret));
-        }
+        save_current_settings();
 
         // Send UIAF command to ARCI firmware (ARCI does not persist this itself)
         const char *cmd = is_checked ? "UIAF1;" : "UIAF0;";
@@ -1091,16 +1033,12 @@ static void ui_event_PollingButton_clicked(lv_event_t * e)
 
         ESP_LOGI("UI_CAT", "CAT Polling toggled: %s", is_checked ? "ENABLED" : "DISABLED");
 
-        // Save to settings (will be persisted when settings save is fixed)
-        // For now, just log the change
-        ESP_LOGD("UI_CAT", "Polling state change will be saved when NVS heap issue is resolved");
+        current_settings.cat_polling_enabled = is_checked;
+        save_current_settings();
     }
 }
 
-// Antenna switch handler - NVS save disabled due to ESP32-S3 RGB LCD hardware limitation
-// Flash writes cause display corruption, no known workaround works reliably
-// See: https://github.com/espressif/esp-idf/issues/10010
-// Setting is applied immediately but won't persist across reboots
+// Antenna switch handler
 static void ui_event_AntennaSwitchButton_clicked(lv_event_t * e)
 {
     lv_event_code_t event_code = lv_event_get_code(e);
@@ -1112,39 +1050,14 @@ static void ui_event_AntennaSwitchButton_clicked(lv_event_t * e)
         ESP_LOGI("UI_Antennas", "Antenna switch toggled: %s",
                  is_checked ? "ENABLED" : "DISABLED");
 
-        if (is_checked) {
-            // Initialize and start WebSocket client
-            esp_err_t ret = websocket_client_init();
-            if (ret == ESP_OK) {
-                ret = websocket_client_start();
-                if (ret == ESP_OK) {
-                    ESP_LOGI("UI_Antennas", "WebSocket client started successfully");
-                    // Request initial status after connection establishes
-                    // (will be handled by connection event callback)
-                } else {
-                    ESP_LOGE("UI_Antennas", "Failed to start WebSocket client: %s", esp_err_to_name(ret));
-                }
-            } else if (ret == ESP_ERR_INVALID_STATE) {
-                // Already initialized, just start it
-                ret = websocket_client_start();
-                if (ret == ESP_OK) {
-                    ESP_LOGI("UI_Antennas", "WebSocket client restarted");
-                }
-            } else {
-                ESP_LOGE("UI_Antennas", "Failed to initialize WebSocket client: %s", esp_err_to_name(ret));
-            }
-        } else {
-            // Stop WebSocket client
-            esp_err_t ret = websocket_client_stop();
-            if (ret == ESP_OK) {
-                ESP_LOGI("UI_Antennas", "WebSocket client stopped");
-            } else {
-                ESP_LOGW("UI_Antennas", "Failed to stop WebSocket client: %s", esp_err_to_name(ret));
-            }
-
+        antenna_link_set_enabled(is_checked);
+        if (!is_checked) {
             // Invalidate antenna cache since we're disconnected
             g_antenna_cache.cache_valid = false;
         }
+
+        current_settings.antenna_switch_enabled = is_checked;
+        save_current_settings();
     }
 }
 
@@ -1178,9 +1091,8 @@ static void ui_event_AIModeButton_clicked(lv_event_t * e)
         // Set the new AI mode on the radio
         esp_err_t ret = cat_polling_set_ai_mode(new_mode);
         if (ret == ESP_OK) {
-            // Track setting change for save-on-exit
             current_settings.ai_mode = new_mode;
-            current_settings.settings_changed = true;
+            save_current_settings();
             
             // The button appearance will be updated by the message handler
             // triggered by update_polling_state() inside cat_polling_set_ai_mode.
@@ -1259,6 +1171,8 @@ static void ui_event_ScreensaverButton_clicked(lv_event_t * e)
 
         // Update screensaver timeout
         screensaver_set_timeout(next);
+        current_settings.screensaver_timeout = next;
+        save_current_settings();
 
         // Update button label and color
         ui_update_screensaver_button_style(next);
@@ -1311,9 +1225,8 @@ void ui_event_PeakHoldSwitch(lv_event_t * e)
     if(event_code == LV_EVENT_VALUE_CHANGED) {
         bool is_checked = lv_obj_has_state(target, LV_STATE_CHECKED);
         
-        // Track setting change for save-on-exit
         current_settings.peak_hold_enabled = is_checked;
-        current_settings.settings_changed = true;
+        save_current_settings();
         
         // ESP_LOGI("UI_Screen2", "Peak Hold Switch toggled: %s", is_checked ? "ON" : "OFF");
         lv_subject_set_int(&radio_peak_hold_enabled_subject, is_checked ? 1 : 0);
@@ -1329,9 +1242,8 @@ void ui_event_PeakHoldDurationSlider(lv_event_t * e)
         int32_t value = lv_slider_get_value(target);
         uint32_t duration_ms = (uint32_t)value;
         
-        // Track setting change for save-on-exit
         current_settings.peak_hold_duration_ms = duration_ms;
-        current_settings.settings_changed = true;
+        save_current_settings();
         
         // Update the value label to show current ms value
         if (lv_obj_is_valid(ui_PeakHoldDurationValueLabel)) {
@@ -1357,7 +1269,7 @@ void ui_event_PepToggleSwitch(lv_event_t * e)
         
         // Update current settings
         current_settings.pep_enabled = is_checked;
-        current_settings.settings_changed = true;
+        save_current_settings();
         
         // Update PEP system
         pep_enable(is_checked);
@@ -1400,8 +1312,8 @@ static void ai_mode_restore_timer_cb(lv_timer_t* timer) {
 
 // Load saved settings and apply them to UI and system state
 static void ui_load_saved_settings(void) {
-    user_settings_t settings;
-    esp_err_t ret = settings_load(&settings);
+    const user_settings_t &settings = current_settings;
+    esp_err_t ret = settings_load(&current_settings);
     
     if (ret != ESP_OK) {
         ESP_LOGW("UI_Settings", "Failed to load settings, using defaults: %s", esp_err_to_name(ret));
@@ -1410,18 +1322,14 @@ static void ui_load_saved_settings(void) {
     
     ESP_LOGI("UI_Settings", "Loading saved settings");
     
-    // Initialize current_settings tracking
-    current_settings.xvtr_offset_mix_enabled = settings.xvtr_offset_mix_enabled;
-    current_settings.cat_polling_enabled = settings.cat_polling_enabled;
-    current_settings.ai_mode = settings.ai_mode;
-    current_settings.peak_hold_enabled = settings.peak_hold_enabled;
-    current_settings.peak_hold_duration_ms = settings.peak_hold_duration_ms;
-    current_settings.pep_enabled = settings.pep_enabled;
-    current_settings.smeter_averaging_enabled = settings.smeter_averaging_enabled;
-    current_settings.antenna_switch_enabled = settings.antenna_switch_enabled;
-    current_settings.wake_on_tx_enabled = settings.wake_on_tx_enabled;
-    current_settings.auto_filter_b_split_cw_enabled = settings.auto_filter_b_split_cw_enabled;
-    current_settings.settings_changed = false;
+    // Observers are registered after this and run at once with the value of their subject, so
+    // every restored value that has a subject must be stored there too
+
+    // Apply brightness and screensaver time
+    lcd_set_backlight_level(settings.brightness);
+    lv_subject_set_int(&radio_backlight_subject, settings.brightness);
+    screensaver_set_timeout(settings.screensaver_timeout);
+    ui_update_screensaver_button_style(settings.screensaver_timeout);
 
     // Apply wake-on-TX setting to the screensaver module
     screensaver_set_wake_on_tx(settings.wake_on_tx_enabled);
@@ -1441,6 +1349,7 @@ static void ui_load_saved_settings(void) {
 
     // Apply XVTR offset mix setting
     xvtr_offset_mix_enabled = settings.xvtr_offset_mix_enabled;
+    lv_subject_set_int(&radio_xvtr_offset_mix_subject, xvtr_offset_mix_enabled ? 1 : 0);
     if (lv_obj_is_valid(ui_PlaceholderButton1)) {
         if (xvtr_offset_mix_enabled) {
             lv_obj_add_state(ui_PlaceholderButton1, LV_STATE_CHECKED);
@@ -1533,7 +1442,8 @@ static void ui_load_saved_settings(void) {
         lv_timer_set_repeat_count(auto_filter_b_timer, 1);
     }
 
-    // Apply antenna switch setting
+    // Apply antenna switch setting; the link starts once the network is up
+    antenna_link_set_enabled(settings.antenna_switch_enabled);
     if (lv_obj_is_valid(ui_AntennaSwitchButton)) {
         if (settings.antenna_switch_enabled) {
             lv_obj_add_state(ui_AntennaSwitchButton, LV_STATE_CHECKED);
@@ -1941,12 +1851,6 @@ void ui_Screen2_screen_init(void) {
     ui_AntennaSwitchButton = lv_obj_get_child(row_antenna_switch, -1); // Get the switch from container
     lv_obj_add_event_cb(ui_AntennaSwitchButton, ui_event_AntennaSwitchButton_clicked, LV_EVENT_VALUE_CHANGED, NULL);
 
-    // NVS save task DISABLED due to ESP32-S3 RGB LCD hardware limitation
-    // Flash writes cause display corruption regardless of timing/batching
-    // See: https://github.com/espressif/esp-idf/issues/10010
-    // Settings will not persist across reboots
-    ESP_LOGW("UI_Screen2", "NVS save disabled - settings won't persist (display stability)");
-
     // Apply settings and control sync immediately
     ui_update_polling_controls();
     ui_load_saved_settings();
@@ -1996,48 +1900,6 @@ void ui_Screen2_screen_init(void) {
     // Request CW menu values once UI observers are ready
     cat_request_cw_menu_update();
     
-    // Check WebSocket connection status during init
-    bool ws_connected = websocket_client_is_connected();
-    ESP_LOGI("UI_Screen2", "WebSocket connection status during init: %s", ws_connected ? "CONNECTED" : "DISCONNECTED");
-    
-    // If WebSocket is connected, actively request antenna status and subscribe to events
-    if (ws_connected) {
-        ESP_LOGD("UI_Screen2", "Requesting antenna status from server");
-        
-        // Request current antenna status
-        esp_err_t status_ret = websocket_client_get_status();
-        if (status_ret == ESP_OK) {
-            ESP_LOGI("UI_Screen2", "Antenna status request sent successfully");
-        } else {
-            ESP_LOGW("UI_Screen2", "Failed to send antenna status request: %s", esp_err_to_name(status_ret));
-        }
-        
-        // Request antenna names/configuration
-        esp_err_t names_ret = websocket_client_get_relay_names();
-        if (names_ret == ESP_OK) {
-            ESP_LOGI("UI_Screen2", "Antenna names request sent successfully");
-        } else {
-            ESP_LOGW("UI_Screen2", "Failed to send antenna names request: %s", esp_err_to_name(names_ret));
-        }
-        
-        // Subscribe to real-time events
-        esp_err_t sub_ret = websocket_client_subscribe_events();
-        if (sub_ret == ESP_OK) {
-            ESP_LOGI("UI_Screen2", "Event subscription request sent successfully");
-        } else {
-            ESP_LOGW("UI_Screen2", "Failed to send event subscription request: %s", esp_err_to_name(sub_ret));
-        }
-    } else {
-        ESP_LOGW("UI_Screen2", "WebSocket not connected - cannot request antenna status");
-    }
-    
-    // Note: Legacy test message for LVGL messaging verification removed
-    // Antenna state is now managed via observer pattern (radio_antenna_state_subject)
-    ESP_LOGD("UI_Screen2", "Menu UI initialization complete");
-
-    // Initialize background NVS save task and queue (DISABLED - causes heap corruption)
-    ESP_LOGW("UI_Screen2", "NVS save task creation DISABLED - settings will not persist");
-
     // Mark deferred build as complete since we built everything immediately
     ui_MenuDeferredBuilt = true;
 
@@ -2171,23 +2033,10 @@ static void ui_event_AntennaButton_clicked(lv_event_t * e)
         
         ESP_LOGI("UI_Antennas", "Available antenna button %lu clicked - switching", antenna_id);
         
-        // Check WebSocket connection status before sending command
-        bool ws_connected = websocket_client_is_connected();
-        ESP_LOGI("UI_Antennas", "WebSocket connection status: %s", ws_connected ? "CONNECTED" : "DISCONNECTED");
-        
-        if (!ws_connected) {
-            ESP_LOGW("UI_Antennas", "WebSocket not connected - attempting immediate reconnection for antenna %lu switch", antenna_id);
-            
-            esp_err_t reconnect_ret = websocket_client_trigger_reconnection();
-            if (reconnect_ret != ESP_OK) {
-                ESP_LOGE("UI_Antennas", "Failed to trigger WebSocket reconnection: %s", esp_err_to_name(reconnect_ret));
-                // TODO: Show visual feedback to user about connection issue
-                return;
-            }
-            
-            // Give the reconnection a moment, but don't block the UI
-            ESP_LOGI("UI_Antennas", "Reconnection attempt initiated - antenna switch will be retried on next connection");
-            // TODO: Queue the antenna switch request to be sent once reconnected
+        if (!websocket_client_is_connected()) {
+            // Nothing is sent, but the attempt makes the link reconnect at once
+            ESP_LOGW("UI_Antennas", "Not connected - antenna %lu not selected, reconnecting", antenna_id);
+            antenna_link_select((uint8_t)antenna_id);
             return;
         }
         
@@ -2244,18 +2093,9 @@ static void ui_event_AntennaButton_clicked(lv_event_t * e)
             ESP_LOGD("UI_Antennas", "Cache invalid - limited optimistic update for antenna %lu", antenna_id);
         }
         
-        // Use dedicated antenna selection command for cleaner server logic
-        esp_err_t ret = websocket_client_select_antenna_default((uint8_t)antenna_id);
-        if (ret != ESP_OK) {
-            ESP_LOGE("UI_Antennas", "Failed to select antenna %lu via WebSocket: %s", antenna_id, esp_err_to_name(ret));
-            // Revert ALL optimistic updates on failure - invalidate cache and trigger full refresh
-            g_antenna_cache.cache_valid = false;
-            ESP_LOGW("UI_Antennas", "WebSocket command failed - invalidating cache, server update will restore correct state");
-            return;
-        }
-        
-        ESP_LOGI("UI_Antennas", "Antenna %lu selection command sent - optimistic UI updated", antenna_id);
-        // Server response will confirm or correct the selection via WebSocket status events
+        // The server confirms through a status event; if sending fails, the link publishes
+        // the last known state again, which undoes the update above
+        antenna_link_select((uint8_t)antenna_id);
     }
 }
 
@@ -2300,7 +2140,7 @@ void ui_event_SMeterAveragingSwitch(lv_event_t * e)
 
         // Update current settings
         current_settings.smeter_averaging_enabled = is_checked;
-        current_settings.settings_changed = true;
+        save_current_settings();
 
         // Update Screen1 averaging behavior via observer
         lv_subject_set_int(&radio_smeter_averaging_subject, is_checked ? 1 : 0);
@@ -2320,10 +2160,7 @@ void ui_event_WakeOnTxSwitch(lv_event_t * e)
         current_settings.wake_on_tx_enabled = is_checked;
         screensaver_set_wake_on_tx(is_checked);
 
-        esp_err_t ret = settings_save_wake_on_tx(is_checked);
-        if (ret != ESP_OK) {
-            ESP_LOGW("UI_Screen2", "Failed to save wake on TX setting: %s", esp_err_to_name(ret));
-        }
+        save_current_settings();
 
         ESP_LOGI("UI_Screen2", "Wake on TX toggled: %s", is_checked ? "ON" : "OFF");
     }
@@ -2334,10 +2171,8 @@ static void ui_event_SolidFilterGraphSwitch(lv_event_t * e)
     const bool is_checked = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
     lv_subject_set_int(&radio_solid_filter_graph_subject, is_checked ? 1 : 0);
 
-    esp_err_t ret = settings_save_solid_filter_graph(is_checked);
-    if (ret != ESP_OK) {
-        ESP_LOGW("UI_Screen2", "Failed to save solid filter graph setting: %s", esp_err_to_name(ret));
-    }
+    current_settings.solid_filter_graph_enabled = is_checked;
+    save_current_settings();
 }
 
 void ui_event_RebootButton(lv_event_t * e) {
@@ -2345,6 +2180,9 @@ void ui_event_RebootButton(lv_event_t * e) {
 
     if(event_code == LV_EVENT_CLICKED) {
         ESP_LOGI("UI_Screen2", "Reboot button pressed - restarting device");
+
+        // A change made in the last second may not be written yet
+        settings_save(&current_settings);
 
         // Give a moment for the log to be sent
         vTaskDelay(pdMS_TO_TICKS(100));

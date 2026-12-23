@@ -192,7 +192,6 @@ esp_err_t screensaver_init(void) {
     ESP_LOGI(TAG, "Initializing screensaver module");
 
     // Initialize state with 15-minute timeout (good default to prevent image sticking)
-    g_screensaver.timeout = SCREENSAVER_15_MIN;
     g_screensaver.active = false;
     g_screensaver.saved_backlight = lcd_get_backlight_level();
     g_screensaver.overlay_screen = NULL;
@@ -215,7 +214,7 @@ esp_err_t screensaver_init(void) {
 
     lvgl_port_unlock();
 
-    ESP_LOGI(TAG, "Screensaver initialized (default: 15 minutes)");
+    ESP_LOGI(TAG, "Screensaver initialized (timeout: %d minutes)", (int)g_screensaver.timeout);
     return ESP_OK;
 }
 

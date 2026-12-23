@@ -18,6 +18,7 @@
 #include "ui.h"
 #include "wifi_init.h"
 #include "antenna_control.h"
+#include "antenna_link.h"
 // #include "ntp_client.h" // Redundant include, already included above.
 #include <stdio.h>
 #include "lvgl.h" // For lv_timer_create
@@ -260,6 +261,11 @@ extern "C" void app_main(void) {
         ESP_LOGW(TAG, "Failed to initialize antenna control: %s", esp_err_to_name(ret));
     } else {
         ESP_LOGI(TAG, "Antenna control initialized (WebSocket client deferred until WiFi connects)");
+    }
+
+    ret = antenna_link_init();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to start antenna link: %s", esp_err_to_name(ret));
     }
 
     // Initialize the CAT transport before UI settings are loaded. Screen2 applies

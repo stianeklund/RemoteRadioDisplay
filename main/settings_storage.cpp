@@ -2,9 +2,59 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
 
 static const char *TAG = "SETTINGS";
 static nvs_handle_t settings_nvs_handle = 0;
+
+// Holds only the newest settings; a later request replaces one not yet written
+static QueueHandle_t save_queue = NULL;
+static constexpr TickType_t SAVE_QUIET_TICKS = pdMS_TO_TICKS(1000);
+static constexpr uint32_t SAVE_TASK_STACK_SIZE = 3584;  // Internal RAM: this task writes flash
+
+static void settings_save_task(void *arg) {
+    (void)arg;
+    user_settings_t settings;
+
+    while (true) {
+        xQueueReceive(save_queue, &settings, portMAX_DELAY);
+        // A slider sends many values while it is dragged; write only the last one
+        while (xQueueReceive(save_queue, &settings, SAVE_QUIET_TICKS) == pdTRUE) {
+        }
+
+        esp_err_t err = settings_save(&settings);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Settings not saved: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+static esp_err_t start_save_task(void) {
+    static StaticQueue_t queue_buffer;
+    static uint8_t queue_storage[sizeof(user_settings_t)];
+    static StaticTask_t task_buffer;
+    static StackType_t task_stack[SAVE_TASK_STACK_SIZE];
+
+    save_queue = xQueueCreateStatic(1, sizeof(user_settings_t), queue_storage, &queue_buffer);
+    TaskHandle_t task = xTaskCreateStaticPinnedToCore(settings_save_task, "settings_save", SAVE_TASK_STACK_SIZE, NULL,
+                                                      1, task_stack, &task_buffer, 0);
+    return (save_queue != NULL && task != NULL) ? ESP_OK : ESP_FAIL;
+}
+
+static bool is_valid_screensaver_timeout(uint8_t minutes) {
+    switch (minutes) {
+        case SCREENSAVER_DISABLED:
+        case SCREENSAVER_5_MIN:
+        case SCREENSAVER_10_MIN:
+        case SCREENSAVER_15_MIN:
+        case SCREENSAVER_30_MIN:
+            return true;
+        default:
+            return false;
+    }
+}
 
 esp_err_t settings_storage_init(void) {
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &settings_nvs_handle);
@@ -12,7 +62,13 @@ esp_err_t settings_storage_init(void) {
         ESP_LOGE(TAG, "Failed to open NVS handle: %s", esp_err_to_name(err));
         return err;
     }
-    
+
+    err = start_save_task();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start settings save task");
+        return err;
+    }
+
     ESP_LOGI(TAG, "Settings storage initialized");
     return ESP_OK;
 }
@@ -154,7 +210,19 @@ esp_err_t settings_load(user_settings_t *settings) {
         ESP_LOGD(TAG, "Solid filter graph not found, using default: %s", settings->solid_filter_graph_enabled ? "ON" : "OFF");
     }
 
-    ESP_LOGI(TAG, "Settings loaded: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s, SolidFilter=%s",
+    // Load brightness. 0 is refused: the display would start up black
+    required_size = sizeof(value_u8);
+    err = nvs_get_blob(settings_nvs_handle, KEY_BRIGHTNESS, &value_u8, &required_size);
+    settings->brightness = (err == ESP_OK && value_u8 > 0) ? value_u8 : DEFAULT_BRIGHTNESS;
+
+    // Load screensaver timeout
+    required_size = sizeof(value_u8);
+    err = nvs_get_blob(settings_nvs_handle, KEY_SCREENSAVER_TIMEOUT, &value_u8, &required_size);
+    settings->screensaver_timeout = (err == ESP_OK && is_valid_screensaver_timeout(value_u8))
+                                        ? (screensaver_timeout_t)value_u8
+                                        : DEFAULT_SCREENSAVER_TIMEOUT;
+
+    ESP_LOGI(TAG, "Settings loaded: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s, SolidFilter=%s, Brightness=%u, Screensaver=%dmin",
              settings->xvtr_offset_mix_enabled ? "ON" : "OFF",
              settings->cat_polling_enabled ? "ON" : "OFF",
              settings->ai_mode,
@@ -165,7 +233,9 @@ esp_err_t settings_load(user_settings_t *settings) {
              settings->antenna_switch_enabled ? "ON" : "OFF",
              settings->wake_on_tx_enabled ? "ON" : "OFF",
              settings->auto_filter_b_split_cw_enabled ? "ON" : "OFF",
-             settings->solid_filter_graph_enabled ? "ON" : "OFF");
+             settings->solid_filter_graph_enabled ? "ON" : "OFF",
+             settings->brightness,
+             (int)settings->screensaver_timeout);
 
     return ESP_OK;
 }
@@ -272,6 +342,22 @@ esp_err_t settings_save(const user_settings_t *settings) {
         return err;
     }
 
+    // Save brightness
+    value_u8 = settings->brightness;
+    err = nvs_set_blob(settings_nvs_handle, KEY_BRIGHTNESS, &value_u8, sizeof(value_u8));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to save brightness: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    // Save screensaver timeout
+    value_u8 = (uint8_t)settings->screensaver_timeout;
+    err = nvs_set_blob(settings_nvs_handle, KEY_SCREENSAVER_TIMEOUT, &value_u8, sizeof(value_u8));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to save screensaver timeout: %s", esp_err_to_name(err));
+        return err;
+    }
+
     // Commit changes to flash
     err = nvs_commit(settings_nvs_handle);
     if (err != ESP_OK) {
@@ -279,7 +365,7 @@ esp_err_t settings_save(const user_settings_t *settings) {
         return err;
     }
 
-    ESP_LOGI(TAG, "Settings saved: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s, SolidFilter=%s",
+    ESP_LOGI(TAG, "Settings saved: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s, SolidFilter=%s, Brightness=%u, Screensaver=%dmin",
              settings->xvtr_offset_mix_enabled ? "ON" : "OFF",
              settings->cat_polling_enabled ? "ON" : "OFF",
              settings->ai_mode,
@@ -290,165 +376,21 @@ esp_err_t settings_save(const user_settings_t *settings) {
              settings->antenna_switch_enabled ? "ON" : "OFF",
              settings->wake_on_tx_enabled ? "ON" : "OFF",
              settings->auto_filter_b_split_cw_enabled ? "ON" : "OFF",
-             settings->solid_filter_graph_enabled ? "ON" : "OFF");
+             settings->solid_filter_graph_enabled ? "ON" : "OFF",
+             settings->brightness,
+             (int)settings->screensaver_timeout);
 
     return ESP_OK;
 }
 
-esp_err_t settings_save_xvtr_offset_mix(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-    
-    uint8_t value = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_XVTR_OFFSET_MIX, &value, sizeof(value));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "XVTR offset mix saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_cat_polling(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-    
-    uint8_t value = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_CAT_POLLING, &value, sizeof(value));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "CAT polling saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_ai_mode(cat_ai_mode_t mode) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-    
-    int32_t value = (int32_t)mode;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_AI_MODE, &value, sizeof(value));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "AI mode saved: %d", mode);
-    }
-    return err;
-}
-
-esp_err_t settings_save_peak_hold(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-    
-    uint8_t value = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_PEAK_HOLD, &value, sizeof(value));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "Peak hold saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_peak_hold_duration(uint32_t duration_ms) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-    
-    // Validate range (10ms to 1000ms)
-    if (duration_ms < 10 || duration_ms > 1000) {
-        ESP_LOGE(TAG, "Invalid peak hold duration: %lu ms (valid range: 10-1000)", duration_ms);
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_PEAK_HOLD_DURATION, &duration_ms, sizeof(duration_ms));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "Peak hold duration saved: %lu ms", duration_ms);
-    }
-    return err;
-}
-
-esp_err_t settings_save_pep_enabled(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-    
-    uint8_t value_u8 = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_PEP_ENABLED, &value_u8, sizeof(value_u8));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "PEP enabled saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_smeter_averaging(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-
-    uint8_t value_u8 = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_SMETER_AVERAGING, &value_u8, sizeof(value_u8));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "S-meter averaging saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_antenna_switch(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-
-    uint8_t value_u8 = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_ANTENNA_SWITCH, &value_u8, sizeof(value_u8));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "Antenna switch saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_wake_on_tx(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-
-    uint8_t value_u8 = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_WAKE_ON_TX, &value_u8, sizeof(value_u8));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "Wake on TX saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_auto_filter_b_split_cw(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-
-    uint8_t value_u8 = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_AUTO_FILTER_B_SPLIT_CW, &value_u8, sizeof(value_u8));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "Auto filter B on split+CW saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_save_solid_filter_graph(bool enabled) {
-    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
-
-    uint8_t value_u8 = (uint8_t)enabled;
-    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_SOLID_FILTER_GRAPH, &value_u8, sizeof(value_u8));
-    if (err == ESP_OK) {
-        err = nvs_commit(settings_nvs_handle);
-        ESP_LOGD(TAG, "Solid filter graph saved: %s", enabled ? "ON" : "OFF");
-    }
-    return err;
-}
-
-esp_err_t settings_get_current(user_settings_t *settings) {
+esp_err_t settings_request_save(const user_settings_t *settings) {
     if (!settings) {
         return ESP_ERR_INVALID_ARG;
     }
-    
-    // Load from NVS first
-    esp_err_t ret = settings_load(settings);
-    if (ret != ESP_OK) {
-        return ret;
+    if (save_queue == NULL) {
+        return ESP_ERR_INVALID_STATE;
     }
-    
-    // Override with current runtime values from the system
-    // This ensures we return the actual current state, not just stored values
-    
-    // Note: We don't override XVTR and peak hold here since they're UI-only state
-    // that should match the stored values. CAT polling and AI mode can be overridden
-    // by runtime system state if needed in the future.
-    
+
+    xQueueOverwrite(save_queue, settings);
     return ESP_OK;
 }

@@ -30,14 +30,6 @@ static uint32_t g_last_status_request_id = 0;
 static TickType_t g_last_status_request_time = 0;
 #define STATUS_REQUEST_COOLDOWN_MS 200  // Minimum 200ms between status requests for responsive UI
 
-// Optional application-layer heartbeat (status poll) to supplement WS ping/pong
-static esp_timer_handle_t g_antenna_poll_timer = NULL;
-#ifdef CONFIG_ANTENNA_APP_HEARTBEAT_ENABLE
-#define ANTENNA_POLL_INTERVAL_MS ((CONFIG_ANTENNA_APP_HEARTBEAT_INTERVAL) * 1000)
-#else
-#define ANTENNA_POLL_INTERVAL_MS 30000
-#endif
-
 // Forward declarations
 static void websocket_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
 static esp_err_t build_websocket_uri(char *uri_buf, size_t uri_buf_len);
@@ -45,9 +37,6 @@ static esp_err_t send_websocket_message(const char *message);
 static esp_err_t send_cjson_message(cJSON *message);
 static void process_websocket_message(const char *message, size_t len);
 static uint32_t generate_request_id(void);
-static void antenna_poll_timer_callback(void* arg);
-static esp_err_t start_antenna_polling(void);
-static esp_err_t stop_antenna_polling(void);
 static const char *ws_error_type_str(int error_type);
 
 
@@ -123,9 +112,6 @@ esp_err_t websocket_client_start(void)
 
 esp_err_t websocket_client_stop(void)
 {
-    // Stop periodic polling first
-    stop_antenna_polling();
-    
     if (g_ws_client) {
         esp_websocket_client_stop(g_ws_client);
         esp_websocket_client_destroy(g_ws_client);
@@ -402,14 +388,6 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             websocket_client_get_status(); 
             websocket_client_get_relay_names();
             
-            // Optional: Start application heartbeat if enabled
-#ifdef CONFIG_ANTENNA_APP_HEARTBEAT_ENABLE
-            start_antenna_polling();
-#else
-            // Rely on server status_update events only
-            // start_antenna_polling();
-#endif
-            
             break;
 
         case WEBSOCKET_EVENT_DISCONNECTED:
@@ -419,9 +397,6 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                     data->error_handle.esp_tls_last_esp_err,
                     data->error_handle.esp_ws_handshake_status_code);
             g_client_state = WS_CLIENT_STATE_DISCONNECTED;
-            
-            // Stop periodic polling when disconnected
-            stop_antenna_polling();
             
             // The component will attempt to reconnect automatically.
             break;
@@ -802,81 +777,6 @@ esp_err_t websocket_client_trigger_reconnection(void)
     }
     
     ESP_LOGI(TAG, "WebSocket reconnection attempt initiated");
-    return ESP_OK;
-}
-
-// Periodic antenna status polling timer callback
-static void antenna_poll_timer_callback(void* arg)
-{
-    if (!websocket_client_is_connected()) {
-        ESP_LOGD(TAG, "Skipping antenna status poll - WebSocket not connected");
-        return;
-    }
-
-    // DIAG: Visible marker for jitter correlation - runs every 30s
-    ESP_LOGW(TAG, "[DIAG] >>> Antenna poll START (30s timer)");
-
-    // Request status as fallback in case events aren't working
-    esp_err_t ret = websocket_client_get_status();
-    if (ret == ESP_OK) {
-        ESP_LOGW(TAG, "[DIAG] <<< Antenna poll END (success)");
-    } else {
-        ESP_LOGW(TAG, "[DIAG] <<< Antenna poll END (failed: %s)", esp_err_to_name(ret));
-    }
-}
-
-// Start periodic antenna status polling
-static esp_err_t start_antenna_polling(void)
-{
-    if (g_antenna_poll_timer != NULL) {
-        ESP_LOGD(TAG, "Antenna polling timer already started");
-        return ESP_OK;
-    }
-    
-    esp_timer_create_args_t timer_args = {
-        .callback = antenna_poll_timer_callback,
-        .arg = NULL,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "antenna_poll"
-    };
-    
-    esp_err_t ret = esp_timer_create(&timer_args, &g_antenna_poll_timer);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create antenna polling timer: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    
-    ret = esp_timer_start_periodic(g_antenna_poll_timer, ANTENNA_POLL_INTERVAL_MS * 1000);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to start antenna polling timer: %s", esp_err_to_name(ret));
-        esp_timer_delete(g_antenna_poll_timer);
-        g_antenna_poll_timer = NULL;
-        return ret;
-    }
-    
-    ESP_LOGD(TAG, "Antenna polling timer started (interval: %d ms)", ANTENNA_POLL_INTERVAL_MS);
-    return ESP_OK;
-}
-
-// Stop periodic antenna status polling
-static esp_err_t stop_antenna_polling(void)
-{
-    if (g_antenna_poll_timer == NULL) {
-        return ESP_OK;
-    }
-    
-    esp_err_t ret = esp_timer_stop(g_antenna_poll_timer);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to stop antenna polling timer: %s", esp_err_to_name(ret));
-    }
-    
-    ret = esp_timer_delete(g_antenna_poll_timer);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to delete antenna polling timer: %s", esp_err_to_name(ret));
-    }
-    
-    g_antenna_poll_timer = NULL;
-    ESP_LOGI(TAG, "Antenna polling timer stopped");
     return ESP_OK;
 }
 

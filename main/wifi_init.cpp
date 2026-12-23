@@ -6,9 +6,7 @@
 #include "lwip/err.h"
 #include "lwip/sys.h"
 #include "ntp_client.h"  // Start NTP once we have network
-#include "websocket_client.h"  // Start WebSocket client once we have network
-#include "mdns.h"  // For mDNS cleanup
-#include "settings_storage.h"  // For antenna switch setting
+#include "antenna_link.h"  // Told when the network comes and goes
 
 #define WIFI_SSID CONFIG_ESP_WIFI_SSID
 #define WIFI_PASS CONFIG_ESP_WIFI_PASSWORD
@@ -121,9 +119,8 @@ static void connect_to_ap(void)
 static void stop_network_services(void)
 {
     deinit_ntp_client();
-    websocket_client_stop();
-    mdns_free();
-    ESP_LOGI(TAG, "NTP, WebSocket and mDNS stopped due to WiFi disconnect");
+    antenna_link_set_network_up(false);
+    ESP_LOGI(TAG, "NTP and antenna link stopped due to WiFi disconnect");
 }
 
 static void event_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) 
@@ -162,30 +159,7 @@ static void event_handler(void* arg, esp_event_base_t event_base, int32_t event_
         } else {
             ESP_LOGI(TAG, "NTP client started after IP acquisition");
         }
-        
-        // Initialize and start WebSocket client for antenna control (if enabled in settings)
-        user_settings_t settings;
-        esp_err_t set_ret = settings_load(&settings);
 
-        if (set_ret == ESP_OK && settings.antenna_switch_enabled) {
-            ESP_LOGI(TAG, "Antenna switch enabled in settings - initializing WebSocket client");
-            esp_err_t ws_ret = websocket_client_init();
-            if (ws_ret == ESP_OK) {
-                ws_ret = websocket_client_start();
-                if (ws_ret != ESP_OK) {
-                    ESP_LOGW(TAG, "WebSocket client start failed: %s", esp_err_to_name(ws_ret));
-                } else {
-                    ESP_LOGI(TAG, "WebSocket client started after IP acquisition");
-                }
-            } else {
-                ESP_LOGW(TAG, "WebSocket client init failed: %s", esp_err_to_name(ws_ret));
-            }
-        } else {
-            if (set_ret != ESP_OK) {
-                ESP_LOGW(TAG, "Failed to load settings for antenna switch check: %s", esp_err_to_name(set_ret));
-            } else {
-                ESP_LOGI(TAG, "Antenna switch disabled in settings - WebSocket client NOT initialized");
-            }
-        }
+        antenna_link_set_network_up(true);
     }
 }

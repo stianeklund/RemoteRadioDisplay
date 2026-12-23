@@ -44,6 +44,7 @@ set(SOURCES
     "settings_storage.cpp"
     "gps_client.cpp"
     "antenna_control.cpp"
+    "antenna_link.cpp"
     "websocket_client.cpp"
     "memory_monitor.cpp"
     ${SRC_UI_CPP}

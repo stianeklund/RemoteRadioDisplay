@@ -2,6 +2,7 @@
 
 #include "esp_err.h"
 #include "cat_polling.h"
+#include "screensaver.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,6 +21,8 @@ extern "C" {
 #define KEY_WAKE_ON_TX "wake_on_tx"
 #define KEY_AUTO_FILTER_B_SPLIT_CW "auto_filt_b_cw"
 #define KEY_SOLID_FILTER_GRAPH "solid_filter"
+#define KEY_BRIGHTNESS "brightness"
+#define KEY_SCREENSAVER_TIMEOUT "saver_timeout"
 
 // Settings structure for easy access
 typedef struct {
@@ -34,6 +37,8 @@ typedef struct {
     bool wake_on_tx_enabled;
     bool auto_filter_b_split_cw_enabled;
     bool solid_filter_graph_enabled;
+    uint8_t brightness;                       // 1-255
+    screensaver_timeout_t screensaver_timeout;
 } user_settings_t;
 
 // Default settings values
@@ -48,9 +53,11 @@ typedef struct {
 #define DEFAULT_WAKE_ON_TX true
 #define DEFAULT_AUTO_FILTER_B_SPLIT_CW false
 #define DEFAULT_SOLID_FILTER_GRAPH false
+#define DEFAULT_BRIGHTNESS 200
+#define DEFAULT_SCREENSAVER_TIMEOUT SCREENSAVER_15_MIN
 
 /**
- * Initialize settings storage
+ * Initialize settings storage and the task behind settings_request_save()
  * Must be called after nvs_flash_init()
  * @return ESP_OK on success
  */
@@ -64,33 +71,20 @@ esp_err_t settings_storage_init(void);
 esp_err_t settings_load(user_settings_t *settings);
 
 /**
- * Save all settings to NVS
+ * Save all settings to NVS now. Blocks while flash is written; values that have not
+ * changed are not written again.
  * @param settings Pointer to settings structure to save
  * @return ESP_OK on success
  */
 esp_err_t settings_save(const user_settings_t *settings);
 
 /**
- * Individual setting accessors (for convenience)
+ * Save all settings in the background, once no further change has arrived for a second.
+ * Returns at once, so it is safe to call from UI event handlers.
+ * @param settings Pointer to settings structure, copied before returning
+ * @return ESP_OK if the save was scheduled
  */
-esp_err_t settings_save_xvtr_offset_mix(bool enabled);
-esp_err_t settings_save_cat_polling(bool enabled);
-esp_err_t settings_save_ai_mode(cat_ai_mode_t mode);
-esp_err_t settings_save_peak_hold(bool enabled);
-esp_err_t settings_save_peak_hold_duration(uint32_t duration_ms);
-esp_err_t settings_save_pep_enabled(bool enabled);
-esp_err_t settings_save_smeter_averaging(bool enabled);
-esp_err_t settings_save_antenna_switch(bool enabled);
-esp_err_t settings_save_wake_on_tx(bool enabled);
-esp_err_t settings_save_auto_filter_b_split_cw(bool enabled);
-esp_err_t settings_save_solid_filter_graph(bool enabled);
-
-/**
- * Get current settings snapshot (combines stored + runtime values)
- * @param settings Pointer to settings structure to populate
- * @return ESP_OK on success
- */
-esp_err_t settings_get_current(user_settings_t *settings);
+esp_err_t settings_request_save(const user_settings_t *settings);
 
 #ifdef __cplusplus
 }

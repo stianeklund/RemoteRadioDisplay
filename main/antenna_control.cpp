@@ -52,9 +52,9 @@ esp_err_t antenna_control_init(void)
     g_antenna_state.transmitting = false;
     g_initialized = true;
 
-    // Note: NVS load deferred to after LVGL init to avoid blocking during critical startup
-    // WebSocket will request antenna names from API and cache them for next boot
-    ESP_LOGI(TAG, "Antenna control system initialized (WebSocket client mode, NVS load deferred)");
+    // Names cached from the last connection replace the defaults until the server answers
+    antenna_load_names_from_nvs();
+    ESP_LOGI(TAG, "Antenna control system initialized (WebSocket client mode)");
     return ESP_OK;
 }
 
