@@ -143,7 +143,18 @@ esp_err_t settings_load(user_settings_t *settings) {
         ESP_LOGD(TAG, "Auto filter B on split+CW not found, using default: %s", settings->auto_filter_b_split_cw_enabled ? "ON" : "OFF");
     }
 
-    ESP_LOGI(TAG, "Settings loaded: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s",
+    // Load solid filter graph setting
+    required_size = sizeof(value_u8);
+    err = nvs_get_blob(settings_nvs_handle, KEY_SOLID_FILTER_GRAPH, &value_u8, &required_size);
+    if (err == ESP_OK) {
+        settings->solid_filter_graph_enabled = (bool)value_u8;
+        ESP_LOGD(TAG, "Loaded solid filter graph: %s", settings->solid_filter_graph_enabled ? "ON" : "OFF");
+    } else {
+        settings->solid_filter_graph_enabled = DEFAULT_SOLID_FILTER_GRAPH;
+        ESP_LOGD(TAG, "Solid filter graph not found, using default: %s", settings->solid_filter_graph_enabled ? "ON" : "OFF");
+    }
+
+    ESP_LOGI(TAG, "Settings loaded: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s, SolidFilter=%s",
              settings->xvtr_offset_mix_enabled ? "ON" : "OFF",
              settings->cat_polling_enabled ? "ON" : "OFF",
              settings->ai_mode,
@@ -153,7 +164,8 @@ esp_err_t settings_load(user_settings_t *settings) {
              settings->smeter_averaging_enabled ? "ON" : "OFF",
              settings->antenna_switch_enabled ? "ON" : "OFF",
              settings->wake_on_tx_enabled ? "ON" : "OFF",
-             settings->auto_filter_b_split_cw_enabled ? "ON" : "OFF");
+             settings->auto_filter_b_split_cw_enabled ? "ON" : "OFF",
+             settings->solid_filter_graph_enabled ? "ON" : "OFF");
 
     return ESP_OK;
 }
@@ -252,6 +264,14 @@ esp_err_t settings_save(const user_settings_t *settings) {
         return err;
     }
 
+    // Save solid filter graph
+    value_u8 = (uint8_t)settings->solid_filter_graph_enabled;
+    err = nvs_set_blob(settings_nvs_handle, KEY_SOLID_FILTER_GRAPH, &value_u8, sizeof(value_u8));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to save solid filter graph: %s", esp_err_to_name(err));
+        return err;
+    }
+
     // Commit changes to flash
     err = nvs_commit(settings_nvs_handle);
     if (err != ESP_OK) {
@@ -259,7 +279,7 @@ esp_err_t settings_save(const user_settings_t *settings) {
         return err;
     }
 
-    ESP_LOGI(TAG, "Settings saved: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s",
+    ESP_LOGI(TAG, "Settings saved: XVTR=%s, CAT=%s, AI=%d, Peak=%s, Duration=%lums, PEP=%s, SMeter_Avg=%s, AntSwitch=%s, WakeOnTx=%s, AutoFiltB=%s, SolidFilter=%s",
              settings->xvtr_offset_mix_enabled ? "ON" : "OFF",
              settings->cat_polling_enabled ? "ON" : "OFF",
              settings->ai_mode,
@@ -269,7 +289,8 @@ esp_err_t settings_save(const user_settings_t *settings) {
              settings->smeter_averaging_enabled ? "ON" : "OFF",
              settings->antenna_switch_enabled ? "ON" : "OFF",
              settings->wake_on_tx_enabled ? "ON" : "OFF",
-             settings->auto_filter_b_split_cw_enabled ? "ON" : "OFF");
+             settings->auto_filter_b_split_cw_enabled ? "ON" : "OFF",
+             settings->solid_filter_graph_enabled ? "ON" : "OFF");
 
     return ESP_OK;
 }
@@ -395,6 +416,18 @@ esp_err_t settings_save_auto_filter_b_split_cw(bool enabled) {
     if (err == ESP_OK) {
         err = nvs_commit(settings_nvs_handle);
         ESP_LOGD(TAG, "Auto filter B on split+CW saved: %s", enabled ? "ON" : "OFF");
+    }
+    return err;
+}
+
+esp_err_t settings_save_solid_filter_graph(bool enabled) {
+    if (settings_nvs_handle == 0) return ESP_ERR_INVALID_STATE;
+
+    uint8_t value_u8 = (uint8_t)enabled;
+    esp_err_t err = nvs_set_blob(settings_nvs_handle, KEY_SOLID_FILTER_GRAPH, &value_u8, sizeof(value_u8));
+    if (err == ESP_OK) {
+        err = nvs_commit(settings_nvs_handle);
+        ESP_LOGD(TAG, "Solid filter graph saved: %s", enabled ? "ON" : "OFF");
     }
     return err;
 }

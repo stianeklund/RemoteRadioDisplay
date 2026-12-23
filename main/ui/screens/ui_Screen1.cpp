@@ -5,6 +5,7 @@
 
 #include "../ui.h"
 #include "../ui_scale.h"
+#include <initializer_list>
 #include <stdio.h> // For snprintf
 #include <math.h> // For roundf
 
@@ -16,7 +17,8 @@
 #include "uart.h"
 #include "settings_storage.h"
 #include "../components/ui_power_popup.h"
-#include "cat_state.hpp" // For radio_get_ssb_filter_mode
+#include "../components/ui_passband_scope.h"
+#include "../components/ui_radio_passband.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -25,7 +27,6 @@
 // Static variables to track multi-state button modes
 static int nr_mode = 0; // 0=OFF, 1=NR1, 2=NR2
 static int nb_mode = 0; // 0=OFF, 1=NB1, 2=NB2, 3=NB3
-static bool g_data_mode_active = false; // Track DATA mode status
 
 // Helper functions to update button labels
 static void update_nr_button_label() {
@@ -194,15 +195,7 @@ lv_obj_t *ui_DebugModeButtonLabel;
 lv_obj_t *ui_SettingsButton;
 lv_obj_t *ui_SettingsButtonLabel;
 lv_obj_t *ui_CatConnectedButton;
-// Filter Hi / Lo
-lv_obj_t *ui_FilterUsbContainer;
-lv_obj_t *ui_FilterUsb; // Filter type for USB / LSB etc
-lv_obj_t *ui_FilterGlyph; // Gfx for filter
-lv_obj_t *ui_High; // High cut off value, e.g 2400 Hz
-lv_obj_t *ui_Low; // Low cut off value, e.g 100 Hz
-lv_obj_t *ui_CwFilterWidth; // For CW mode, this is the filter width
-lv_obj_t *ui_CwFilterModeGlyph; // For CW mode, this is the mode glyph (e.g., "B")
-lv_obj_t *ui_CwFilterContainer;
+lv_obj_t *ui_PassbandScope;
 lv_obj_t *ui_CatConnectedLabel;
 lv_obj_t *ui_PsStatusLabel;
 
@@ -247,59 +240,7 @@ static uint32_t s_tx_last_confirmed_time = 0; // Timestamp when TX was last conf
 static uint32_t g_latest_vfo_a_freq = 0;
 static uint32_t g_latest_vfo_b_freq = 0;
 
-// Filter related static variables
-static uint16_t s_current_high_cut_hz = 2700; // Example default high-cut for non-CW modes
-static uint16_t s_current_low_cut_hz = 300;   // Example default low-cut for non-CW modes
-static uint16_t s_current_cw_filter_width_hz = 500; // Default CW filter width (e.g., 500Hz)
 int s_current_radio_mode = 2; // Example default mode (e.g., 2 for USB)
-
-// ============================================================================
-// Filter lookup tables from TS-590SG CAT Command Reference
-// ============================================================================
-// These tables map SH/SL index values to actual frequencies in Hz.
-// The interpretation depends on the filter mode set via EX028/EX029:
-//   Mode 0 (Hi/Lo Cut): SH = High-cut, SL = Low-cut
-//   Mode 1 (Width/Shift): SH = Shift, SL = Width
-// ============================================================================
-
-// SSB/SSB-DATA/FM/FM-DATA mode High-cut frequency (Hz) - indices 0-13
-// Used when EX028=0 (Hi/Lo Cut mode) for SSB, or EX029=0 for SSB-DATA
-static const uint16_t high_cut_options[] = {
-    1000, 1200, 1400, 1600, 1800, 2000,
-    2200, 2400, 2600, 2800, 3000, 3400, 4000, 5000
-}; // 14 values
-
-// SSB/SSB-DATA/FM/FM mode Low-cut frequency (Hz) - indices 0-11
-// Used when EX028=0 (Hi/Lo Cut mode) for SSB, or EX029=0 for SSB-DATA
-static const uint16_t low_cut_options[] = {
-    0, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000
-}; // 12 values
-
-// SSB/SSB-DATA mode Shift frequency (Hz) - indices 0-13 (TS-590SG)
-// Used when EX028=1 (Width/Shift mode) for SSB, or EX029=1 for SSB-DATA
-// SH command controls Shift in this mode
-static const uint16_t shift_options[] = {
-    1000, 1100, 1200, 1300, 1400, 1500,
-    1600, 1700, 1750, 1800, 1900, 2000, 2100, 2210
-}; // 14 values
-
-// SSB/SSB-DATA mode Width (Hz) - indices 0-13
-// Used when EX028=1 (Width/Shift mode) for SSB, or EX029=1 for SSB-DATA
-// SL command controls Width in this mode
-static const uint16_t width_options[] = {
-    50, 80, 100, 150, 200, 250, 300, 400, 500, 600, 1000, 1500, 2000, 2500
-}; // 14 values
-
-// AM/AM-DATA mode High-cut frequency (Hz) - indices 0-3
-static const uint16_t am_high_cut_options[] = {
-    2500, 3000, 4000, 5000
-}; // 4 values
-
-// AM/AM-DATA mode Low-cut frequency (Hz) - indices 0-3
-static const uint16_t am_low_cut_options[] = {
-    0, 100, 200, 300
-}; // 4 values
-
 
 static int s_meter_peak_value = 0; // Stores the peak value for S-meter/Power
 static int s_meter_current_value = 0; // Stores the current live signal value
@@ -636,7 +577,7 @@ static void s_meter_tick_cb(lv_timer_t *timer) {
                          peak_value_to_use, s_meter_on_colors);
 }
 
-static void update_filter_visibility_from_cat_mode(int mode);
+static void apply_filter_mode(int cat_mode);
 
 // Track RIT/XIT state from RT/XT commands (separate from IF command)
 static bool s_rit_enabled = false;
@@ -821,7 +762,7 @@ static void update_if_data_display(const kenwood_if_data_t *if_data) {
     // Only update filter visibility when mode actually changes (avoids UART spam)
     if (s_current_radio_mode != if_data->mode) {
         s_current_radio_mode = if_data->mode; // Store current mode
-        update_filter_visibility_from_cat_mode(if_data->mode);
+        apply_filter_mode(if_data->mode);
     }
 }
 
@@ -832,24 +773,19 @@ static void update_if_data_observer_cb(lv_observer_t *observer, lv_subject_t *su
     update_if_data_display(if_data);
 }
 
-static void refresh_filter_display_for_current_mode(); // Forward declaration
-
 // Legacy deferred screen change removed (Screen2 is pre-created)
 
-// Helper function to update filter display based on CAT-style mode
-static void update_filter_visibility_from_cat_mode(int cat_mode) {
-    bool show_usb_filter = false;
-    bool show_cw_filter = false;
-
-    // Proactively refresh filter values for the new mode
-    // Query SH/SL for SSB and DATA-SSB; FW for CW/FSK variants
+// Query the filter settings that apply to a new mode, and show what is known already
+static void apply_filter_mode(int cat_mode) {
     switch (cat_mode) {
         case 1: // LSB
         case 2: // USB
             uart_write_message("SH;");
             uart_write_message("SL;");
-            uart_write_message("DA;"); // Query DATA mode status for proper filter selection
+            uart_write_message("DA;"); // DATA mode decides between EX028 and EX029
             break;
+        case 4: // FM
+        case 5: // AM
         case 11: // DATA-LSB
         case 12: // DATA-USB
             uart_write_message("SH;");
@@ -857,6 +793,9 @@ static void update_filter_visibility_from_cat_mode(int cat_mode) {
             break;
         case 3: // CW
         case 7: // CW-R
+            uart_write_message("FW;");
+            uart_write_message("IS;");
+            break;
         case 6: // FSK
         case 9: // FSK-R
             uart_write_message("FW;");
@@ -864,59 +803,21 @@ static void update_filter_visibility_from_cat_mode(int cat_mode) {
         default:
             break;
     }
+    ui_radio_passband_refresh(ui_PassbandScope, cat_mode);
+}
 
-    switch (cat_mode) {
-        case 1: // LSB
-        case 2: // USB
-        case 4: // FM
-        case 5: // AM
-        case 11: // DATA-LSB (parsed from IF command's 'B')
-        case 12: // DATA-USB (parsed from IF command's 'C')
-            show_usb_filter = true;
-            break;
-        case 3: // CW
-        case 7: // CW-R (map to CW)
-        case 6: // FSK
-        case 9: // FSK-R
-            show_cw_filter = true;
-            break;
-        // For all other modes (including DATA variants 10) and unknown, both are hidden.
-        default:
-            break;
-    }
+// LVGL 9 observer callback for every setting that shapes the receive filter
+static void update_passband_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
+    LV_UNUSED(observer);
+    LV_UNUSED(subject);
+    ui_radio_passband_refresh(ui_PassbandScope, s_current_radio_mode);
+}
 
-    if (lv_obj_is_valid(ui_FilterUsbContainer)) {
-        _ui_flag_modify(ui_FilterUsbContainer, LV_OBJ_FLAG_HIDDEN, show_usb_filter ? _UI_MODIFY_FLAG_REMOVE : _UI_MODIFY_FLAG_ADD);
-        if (show_usb_filter && lv_obj_is_valid(ui_FilterGlyph)) {
-            switch (cat_mode) {
-                case 1: // LSB
-                case 11: // DATA-LSB
-                    lv_label_set_text(ui_FilterGlyph, "B");
-                    break;
-                case 2: // USB
-                case 12: // DATA-USB
-                    lv_label_set_text(ui_FilterGlyph, "C"); // Same glyph as LSB
-                    break;
-                case 3: // CW
-                case 4: // FM
-                case 5: // AM
-                case 6: // FSK
-                case 7: // CWR
-                case 9: // FSKR
-                    lv_label_set_text(ui_FilterGlyph, "D"); // Same glyph as CW
-                    break;
-                default:
-                    // In case show_usb_filter is true for other modes in the future,
-                    // ensure a default glyph or handle as needed.
-                    // For now, covered by explicit cases.
-                    break;
-            }
-        }
-    }
-    if (lv_obj_is_valid(ui_CwFilterContainer)) {
-        _ui_flag_modify(ui_CwFilterContainer, LV_OBJ_FLAG_HIDDEN, show_cw_filter ? _UI_MODIFY_FLAG_REMOVE : _UI_MODIFY_FLAG_ADD);
-    }
-    refresh_filter_display_for_current_mode();
+// LVGL 9 observer callback for the filter graph style chosen on the settings screen
+static void update_passband_style_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
+    LV_UNUSED(observer);
+    ui_passband_scope_set_style(ui_PassbandScope,
+                                lv_subject_get_int(subject) != 0 ? PassbandStyle::Solid : PassbandStyle::Combined);
 }
 
 // Refreshes the VFO A/B active indicator based on g_current_vfo_function and g_split_mode_active
@@ -1304,8 +1205,6 @@ static void update_swr_meter_observer_cb(lv_observer_t *observer, lv_subject_t *
     update_swr_meter_display(lv_subject_get_int(subject));
 }
 
-void update_filter_visibility_from_dropdown_idx(uint16_t uint16);
-
 // Core mode display update logic
 static void update_mode_display(int cat_mode) {
     if (!lv_obj_is_valid(ui_ModeLabel)) {
@@ -1320,8 +1219,7 @@ static void update_mode_display(int cat_mode) {
     s_current_radio_mode = cat_mode;
     ESP_LOGD("UI_Screen1", "Mode Updated: CAT mode %d (%s)", cat_mode, mode_str);
 
-    // Update filter visibility based on the actual CAT mode
-    update_filter_visibility_from_cat_mode(cat_mode);
+    apply_filter_mode(cat_mode);
 }
 
 // LVGL 9 observer callback for mode updates
@@ -1329,85 +1227,6 @@ static void update_mode_observer_cb(lv_observer_t *observer, lv_subject_t *subje
     LV_UNUSED(observer);
     update_mode_display(lv_subject_get_int(subject));
 }
-
-// Helper function to update filter display based on dropdown index
-void update_filter_visibility_from_dropdown_idx(uint16_t dropdown_idx) {
-    bool show_usb_filter = false;
-    bool show_cw_filter = false;
-
-    // Dropdown options: "USB\nLSB\nCW\nDATA\nFM\nAM"
-    // Index 0: USB, 1: LSB, 2: CW, 3: DATA, 4: FM, 5: AM
-    switch (dropdown_idx) {
-        case 0: // USB
-        case 1: // LSB
-        case 4: // FM
-        case 5: // AM
-            show_usb_filter = true;
-            break;
-        case 2: // CW
-            show_cw_filter = true;
-            break;
-        case 3: // DATA - User request implies hiding both for DATA
-        default: // Unknown or unhandled index
-            break;
-    }
-
-    if (lv_obj_is_valid(ui_FilterUsbContainer)) {
-        _ui_flag_modify(ui_FilterUsbContainer, LV_OBJ_FLAG_HIDDEN, show_usb_filter ? _UI_MODIFY_FLAG_REMOVE : _UI_MODIFY_FLAG_ADD);
-        if (show_usb_filter && lv_obj_is_valid(ui_FilterGlyph)) {
-            // Dropdown options: "USB\nLSB\nCW\nDATA\nFM\nAM"
-            // Index 0: USB, 1: LSB, 2: CW, 3: DATA, 4: FM, 5: AM
-            switch (dropdown_idx) {
-                case 1: // LSB
-                    lv_label_set_text(ui_FilterGlyph, "C"); // Same as LSB in CAT mode
-                    break;
-                case 0: // USB
-                    lv_label_set_text(ui_FilterGlyph, "C"); // Same as USB in CAT mode (corrected)
-                    break;
-                case 4: // FM
-                case 5: // AM
-                    lv_label_set_text(ui_FilterGlyph, "D"); // Same as FM/AM in CAT mode (corrected)
-                    break;
-                default:
-                    // For DATA or other unhandled indices where show_usb_filter might be true.
-                    // Currently, show_usb_filter is false for DATA.
-                    break;
-            }
-        }
-    }
-    if (lv_obj_is_valid(ui_CwFilterContainer)) {
-        _ui_flag_modify(ui_CwFilterContainer, LV_OBJ_FLAG_HIDDEN, show_cw_filter ? _UI_MODIFY_FLAG_REMOVE : _UI_MODIFY_FLAG_ADD);
-    }
-    refresh_filter_display_for_current_mode();
-}
-
-// Helper function to refresh the displayed filter values (High/Low or CW Width)
-static void refresh_filter_display_for_current_mode() {
-    static char buf[10]; // Buffer for formatting numbers
-
-    // Check current mode
-    bool is_cw_mode = (s_current_radio_mode == 3 || s_current_radio_mode == 7);
-
-    ESP_LOGD("UI_Screen1", "refresh_filter_display: mode=%d, values: high=%u, low=%u, cw=%u",
-             s_current_radio_mode, s_current_high_cut_hz, s_current_low_cut_hz, s_current_cw_filter_width_hz);
-
-    if (is_cw_mode) {
-        if (lv_obj_is_valid(ui_CwFilterWidth)) {
-            snprintf(buf, sizeof(buf), "%u", s_current_cw_filter_width_hz);
-            lv_label_set_text(ui_CwFilterWidth, buf);
-        }
-    } else { // USB, LSB, AM, FM, DATA modes
-        if (lv_obj_is_valid(ui_High)) {
-            snprintf(buf, sizeof(buf), "%u", s_current_high_cut_hz);
-            lv_label_set_text(ui_High, buf);
-        }
-        if (lv_obj_is_valid(ui_Low)) {
-            snprintf(buf, sizeof(buf), "%u", s_current_low_cut_hz);
-            lv_label_set_text(ui_Low, buf);
-        }
-    }
-}
-
 
 // Core ALC meter display update logic (extracted for observer pattern)
 static void update_alc_meter_display(int alc_new_value) {
@@ -1542,10 +1361,12 @@ static void update_notch_display(int mode) {
             lv_obj_remove_flag(ui_NotchLabel, LV_OBJ_FLAG_HIDDEN);
             break;
         case NOTCH_MANUAL_NORMAL:
+            uart_write_message("BP;"); // Position of the manual notch
             lv_label_set_text(ui_NotchLabel, "NCH-N");
             lv_obj_remove_flag(ui_NotchLabel, LV_OBJ_FLAG_HIDDEN);
             break;
         case NOTCH_MANUAL_WIDE:
+            uart_write_message("BP;");
             lv_label_set_text(ui_NotchLabel, "NCH-W");
             lv_obj_remove_flag(ui_NotchLabel, LV_OBJ_FLAG_HIDDEN);
             break;
@@ -1604,12 +1425,12 @@ static void update_nb_observer_cb(lv_observer_t *observer, lv_subject_t *subject
 
 // Core DATA mode display update logic
 static void update_data_mode_display(int data_mode) {
-    g_data_mode_active = (data_mode != 0);
-    ESP_LOGI("UI_Screen1", "DATA mode status updated: %s", g_data_mode_active ? "ON" : "OFF");
+    const bool data_mode_active = (data_mode != 0);
+    ESP_LOGI("UI_Screen1", "DATA mode status updated: %s", data_mode_active ? "ON" : "OFF");
 
     // Show or hide the DATA mode label based on status
     if (lv_obj_is_valid(ui_DataModeLabel)) {
-        if (g_data_mode_active) {
+        if (data_mode_active) {
             lv_obj_remove_flag(ui_DataModeLabel, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(ui_DataModeLabel, LV_OBJ_FLAG_HIDDEN);
@@ -2092,166 +1913,6 @@ static void update_at_status_observer_cb(lv_observer_t *observer, lv_subject_t *
     update_at_status_display((bitmask & 0x01) != 0, (bitmask & 0x02) != 0, (bitmask & 0x04) != 0);
 }
 
-// Core CW Filter Width display update logic
-static void update_cw_filter_width_display(uint16_t new_width) {
-    // Always cache latest CW width; update label immediately if present
-    s_current_cw_filter_width_hz = new_width;
-    ESP_LOGD("UI_Screen1", "FW Updated: CW Width %u Hz (cached)", s_current_cw_filter_width_hz);
-
-    if (lv_obj_is_valid(ui_CwFilterWidth)) {
-        static char buf[6]; // Max "9999" + null
-        snprintf(buf, sizeof(buf), "%u", s_current_cw_filter_width_hz);
-        lv_label_set_text(ui_CwFilterWidth, buf);
-    }
-}
-
-// LVGL 9 observer callback for CW Filter Width updates
-static void update_cw_filter_width_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
-    LV_UNUSED(observer);
-    update_cw_filter_width_display((uint16_t)lv_subject_get_int(subject));
-}
-
-// Callback for SH (High-Cut or Shift) filter updates
-// SH meaning depends on EX028/EX029 filter mode:
-//   Mode 0 (Hi/Lo Cut): SH = High-cut frequency
-//   Mode 1 (Width/Shift): SH = Shift frequency
-// Core SH (High-Cut/Shift) filter display update logic
-static void update_sh_filter_display(uint8_t idx) {
-    const uint16_t *current_options_array = NULL;
-    size_t current_options_size = 0;
-    const char *table_name = "unknown";
-
-    // Determine which table to use based on mode and EX028/EX029 settings
-    switch (s_current_radio_mode) {
-        case 1: case 2: // LSB/USB
-            if (g_data_mode_active) {
-                if (radio_get_ssb_data_filter_mode() == 1) {
-                    current_options_array = shift_options;
-                    current_options_size = sizeof(shift_options) / sizeof(shift_options[0]);
-                    table_name = "shift (SSB-DATA)";
-                } else {
-                    current_options_array = high_cut_options;
-                    current_options_size = sizeof(high_cut_options) / sizeof(high_cut_options[0]);
-                    table_name = "high-cut (SSB-DATA)";
-                }
-            } else {
-                if (radio_get_ssb_filter_mode() == 1) {
-                    current_options_array = shift_options;
-                    current_options_size = sizeof(shift_options) / sizeof(shift_options[0]);
-                    table_name = "shift (SSB)";
-                } else {
-                    current_options_array = high_cut_options;
-                    current_options_size = sizeof(high_cut_options) / sizeof(high_cut_options[0]);
-                    table_name = "high-cut (SSB)";
-                }
-            }
-            break;
-        case 4: // FM
-            current_options_array = high_cut_options;
-            current_options_size = sizeof(high_cut_options) / sizeof(high_cut_options[0]);
-            table_name = "high-cut (FM)";
-            break;
-        case 5: // AM
-            current_options_array = am_high_cut_options;
-            current_options_size = sizeof(am_high_cut_options) / sizeof(am_high_cut_options[0]);
-            table_name = "high-cut (AM)";
-            break;
-        default:
-            ESP_LOGD("UI_Screen1", "SH received in mode %d (ignored)", s_current_radio_mode);
-            return;
-    }
-
-    if (current_options_size == 0) return;
-    if (idx >= current_options_size) {
-        ESP_LOGW("UI_Screen1", "SH idx %u out of bounds (max %u, table=%s) — clamping",
-                 idx, (unsigned)(current_options_size - 1), table_name);
-        idx = (uint8_t)(current_options_size - 1);
-    }
-    s_current_high_cut_hz = current_options_array[idx];
-    ESP_LOGI("UI_Screen1", "SH: idx=%u -> %u Hz (%s)", idx, s_current_high_cut_hz, table_name);
-    refresh_filter_display_for_current_mode();
-}
-
-// LVGL 9 observer callback for SH filter updates
-static void update_sh_filter_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
-    LV_UNUSED(observer);
-    update_sh_filter_display((uint8_t)lv_subject_get_int(subject));
-}
-
-// Callback for SL (Low-Cut or Width) filter updates
-// SL meaning depends on EX028/EX029 filter mode:
-//   Mode 0 (Hi/Lo Cut): SL = Low-cut frequency
-//   Mode 1 (Width/Shift): SL = Width
-// Core SL (Low-Cut/Width) filter display update logic
-static void update_sl_filter_display(uint8_t idx) {
-    const uint16_t *current_options_array = NULL;
-    size_t current_options_size = 0;
-    const char *table_name = "unknown";
-
-    // Determine which table to use based on mode and EX028/EX029 settings
-    // s_current_radio_mode: 1=LSB, 2=USB, 3=CW, 4=FM, 5=AM, 6=FSK, 7=CW-R, 9=FSK-R
-    switch (s_current_radio_mode) {
-        case 1: // LSB
-        case 2: // USB
-            // Check EX028 (SSB) or EX029 (SSB-DATA) based on DATA mode
-            if (g_data_mode_active) {
-                // SSB-DATA mode: use EX029 setting
-                if (radio_get_ssb_data_filter_mode() == 1) {
-                    current_options_array = width_options;
-                    current_options_size = sizeof(width_options) / sizeof(width_options[0]);
-                    table_name = "width (SSB-DATA)";
-                } else {
-                    current_options_array = low_cut_options;
-                    current_options_size = sizeof(low_cut_options) / sizeof(low_cut_options[0]);
-                    table_name = "low-cut (SSB-DATA)";
-                }
-            } else {
-                // SSB mode: use EX028 setting
-                if (radio_get_ssb_filter_mode() == 1) {
-                    current_options_array = width_options;
-                    current_options_size = sizeof(width_options) / sizeof(width_options[0]);
-                    table_name = "width (SSB)";
-                } else {
-                    current_options_array = low_cut_options;
-                    current_options_size = sizeof(low_cut_options) / sizeof(low_cut_options[0]);
-                    table_name = "low-cut (SSB)";
-                }
-            }
-            break;
-        case 4: // FM
-            // FM always uses low-cut (no Width/Shift option)
-            current_options_array = low_cut_options;
-            current_options_size = sizeof(low_cut_options) / sizeof(low_cut_options[0]);
-            table_name = "low-cut (FM)";
-            break;
-        case 5: // AM
-            current_options_array = am_low_cut_options;
-            current_options_size = sizeof(am_low_cut_options) / sizeof(am_low_cut_options[0]);
-            table_name = "low-cut (AM)";
-            break;
-        default:
-            // CW (3,7) and FSK (6,9) don't use SL for low-cut
-            ESP_LOGD("UI_Screen1", "SL received in mode %d (ignored)", s_current_radio_mode);
-            return;
-    }
-
-    if (current_options_size == 0) return;
-    if (idx >= current_options_size) {
-        ESP_LOGW("UI_Screen1", "SL idx %u out of bounds (max %u, table=%s) — clamping",
-                 idx, (unsigned)(current_options_size - 1), table_name);
-        idx = (uint8_t)(current_options_size - 1);
-    }
-    s_current_low_cut_hz = current_options_array[idx];
-    ESP_LOGI("UI_Screen1", "SL: idx=%u -> %u Hz (%s)", idx, s_current_low_cut_hz, table_name);
-    refresh_filter_display_for_current_mode();
-}
-
-// LVGL 9 observer callback for SL filter updates
-static void update_sl_filter_observer_cb(lv_observer_t *observer, lv_subject_t *subject) {
-    LV_UNUSED(observer);
-    update_sl_filter_display((uint8_t)lv_subject_get_int(subject));
-}
-
 // Core XI data display update logic
 static void update_xi_data_display(const kenwood_xi_data_t *xi_data) {
     if (!xi_data) {
@@ -2344,14 +2005,6 @@ void ui_event_Switch1(lv_event_t *e) {
         if (lv_obj_is_valid(ui_VfoBButtonBackground)) _ui_flag_modify(ui_VfoBButtonBackground, LV_OBJ_FLAG_HIDDEN, _UI_MODIFY_FLAG_ADD);
     }
 }
-
-// Removed: Mode is now display-only label, not interactive
-// void ui_event_ModeDropDown(lv_event_t *e) {
-//     lv_event_code_t event_code = lv_event_get_code(e);
-//     if (event_code == LV_EVENT_VALUE_CHANGED) {
-//         changeMode(e);
-//     }
-// }
 
 void ui_event_changeAntenna(lv_event_t *e) {
     lv_event_code_t event_code = lv_event_get_code(e);
@@ -4389,80 +4042,12 @@ void ui_Screen1_screen_init(void) {
     lv_obj_set_style_text_font(ui_CatConnectedLabel, ui_glyph30_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_align(ui_CatConnectedLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    // Create Filter USB Container
-    ui_FilterUsbContainer = lv_obj_create(ui_Screen1);
-    lv_obj_remove_style_all(ui_FilterUsbContainer);
-    lv_obj_set_width(ui_FilterUsbContainer, ui_sx(147));
-    lv_obj_set_height(ui_FilterUsbContainer, ui_sy(90));
-    lv_obj_set_x(ui_FilterUsbContainer, ui_sx(186));
-    lv_obj_set_y(ui_FilterUsbContainer, ui_sy(-130));
-    lv_obj_set_align(ui_FilterUsbContainer, LV_ALIGN_CENTER);
-    lv_obj_add_flag(ui_FilterUsbContainer, LV_OBJ_FLAG_HIDDEN);     /// Flags
-    lv_obj_remove_flag(ui_FilterUsbContainer, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));      /// Flags
-
-    ui_FilterGlyph = lv_label_create(ui_FilterUsbContainer);
-    lv_obj_set_width(ui_FilterGlyph, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_FilterGlyph, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_FilterGlyph, -1);
-    lv_obj_set_y(ui_FilterGlyph, -4);
-    lv_obj_set_align(ui_FilterGlyph, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_FilterGlyph, "C");
-    lv_obj_set_style_text_color(ui_FilterGlyph, lv_color_hex(0xE667DE), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(ui_FilterGlyph, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(ui_FilterGlyph, ui_glyph70_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    ui_Low = lv_label_create(ui_FilterUsbContainer);
-    lv_obj_set_width(ui_Low, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_Low, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_Low, ui_sx(-29));
-    lv_obj_set_y(ui_Low, ui_sy(35));
-    lv_obj_set_align(ui_Low, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_Low, "200");
-    lv_obj_set_style_text_font(ui_Low, ui_btn_small_med_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    ui_High = lv_label_create(ui_FilterUsbContainer);
-    lv_obj_set_width(ui_High, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_High, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_High, ui_sx(29));
-    lv_obj_set_y(ui_High, ui_sy(35));
-    lv_obj_set_align(ui_High, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_High, "2400");
-    lv_obj_set_style_text_font(ui_High, ui_btn_small_med_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    ui_CwFilterContainer = lv_obj_create(ui_Screen1);
-    lv_obj_remove_style_all(ui_CwFilterContainer);
-    lv_obj_set_width(ui_CwFilterContainer, ui_sx(147));
-    lv_obj_set_height(ui_CwFilterContainer, ui_sy(90));
-    lv_obj_set_x(ui_CwFilterContainer, ui_sx(186));
-    lv_obj_set_y(ui_CwFilterContainer, ui_sy(-130));
-    lv_obj_set_align(ui_CwFilterContainer, LV_ALIGN_CENTER);
-    lv_obj_add_flag(ui_CwFilterContainer, LV_OBJ_FLAG_HIDDEN);     /// Flags
-    lv_obj_remove_flag(ui_CwFilterContainer, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));      /// Flags
-
-    ui_CwFilterModeGlyph = lv_label_create(ui_CwFilterContainer);
-    lv_obj_set_width(ui_CwFilterModeGlyph, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_CwFilterModeGlyph, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_CwFilterModeGlyph, 0);
-    lv_obj_set_y(ui_CwFilterModeGlyph, -5);
-    lv_obj_set_align(ui_CwFilterModeGlyph, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_CwFilterModeGlyph, "D");
-    lv_obj_set_style_text_color(ui_CwFilterModeGlyph, lv_color_hex(0xE667DE), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(ui_CwFilterModeGlyph, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(ui_CwFilterModeGlyph, ui_glyph70_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    ui_CwFilterWidth = lv_label_create(ui_CwFilterContainer);
-    lv_obj_set_width(ui_CwFilterWidth, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_CwFilterWidth, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_CwFilterWidth, 0);
-    lv_obj_set_y(ui_CwFilterWidth, ui_sy(35));
-    lv_obj_set_align(ui_CwFilterWidth, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_CwFilterWidth, "350");
-    lv_obj_set_style_text_font(ui_CwFilterWidth, ui_btn_small_med_font(), LV_PART_MAIN | LV_STATE_DEFAULT);
-
+    ui_PassbandScope = ui_passband_scope_create(ui_Screen1);
+    if (ui_PassbandScope != NULL) {
+        lv_obj_align(ui_PassbandScope, LV_ALIGN_CENTER, ui_sx(186), ui_sy(-130));
+    }
 
     lv_obj_add_event_cb(ui_Switch1, ui_event_Switch1, LV_EVENT_ALL, NULL);
-    // Removed: Mode is now a display-only label, not interactive
-    // lv_obj_add_event_cb(ui_ModeLabel, ui_event_ModeDropDown, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(ui_AntSymbolLabel, ui_event_changeAntenna, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(ui_UtcTime, ui_event_UtcTime, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(ui_IfFilter, ui_event_IfFilter, LV_EVENT_ALL, NULL);
@@ -4557,12 +4142,14 @@ void ui_Screen1_screen_init(void) {
         lv_subject_add_observer_obj(&radio_split_subject, update_split_observer_cb, ui_Screen1, NULL);
         // Processor status updates (LVGL 9 observer only)
         lv_subject_add_observer_obj(&radio_proc_subject, update_proc_observer_cb, ui_Screen1, NULL);
-        // SH (High-Cut) filter updates (LVGL 9 observer only)
-        lv_subject_add_observer_obj(&radio_sh_filter_subject, update_sh_filter_observer_cb, ui_Screen1, NULL);
-        // SL (Low-Cut) filter updates (LVGL 9 observer only)
-        lv_subject_add_observer_obj(&radio_sl_filter_subject, update_sl_filter_observer_cb, ui_Screen1, NULL);
-        // CW Filter Width updates (LVGL 9 observer only)
-        lv_subject_add_observer_obj(&radio_cw_bandwidth_subject, update_cw_filter_width_observer_cb, ui_Screen1, NULL);
+        // Receive filter: what SH and SL mean depends on the other settings, so any change redraws it
+        for (lv_subject_t *subject : {&radio_sh_filter_subject, &radio_sl_filter_subject, &radio_cw_bandwidth_subject,
+                                      &radio_cw_pitch_hz_subject, &radio_cw_shift_hz_subject, &radio_data_mode_subject,
+                                      &radio_ssb_filter_mode_subject, &radio_ssb_data_filter_mode_subject,
+                                      &radio_notch_subject, &radio_notch_freq_subject}) {
+            lv_subject_add_observer_obj(subject, update_passband_observer_cb, ui_Screen1, NULL);
+        }
+        lv_subject_add_observer_obj(&radio_solid_filter_graph_subject, update_passband_style_observer_cb, ui_Screen1, NULL);
         // XI data updates (LVGL 9 observer only)
         lv_subject_add_observer_obj(&radio_xi_data_subject, update_xi_data_observer_cb, ui_Screen1, NULL);
         // Actual SWR Float updates (LVGL 9 observer only)
@@ -4709,6 +4296,5 @@ void ui_Screen1_screen_destroy(void) {
     ui_DebugModeButtonLabel = NULL;
     ui_SettingsButton = NULL;
     ui_SettingsButtonLabel = NULL;
-    ui_FilterUsbContainer = NULL;
-    ui_CwFilterModeGlyph = NULL; // Nullify the new glyph label pointer
+    ui_PassbandScope = NULL;
 }

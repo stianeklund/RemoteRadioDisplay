@@ -75,6 +75,7 @@ lv_obj_t * ui_RebootButton;
 lv_obj_t * ui_ScreensaverButton;
 lv_obj_t * ui_ScreensaverLabel;
 lv_obj_t * ui_WakeOnTxSwitch;
+static lv_obj_t * ui_SolidFilterGraphSwitch;
 lv_obj_t * ui_AutoFilterBSplitCwSwitch;
 
 // Internal menu root for the Settings screen
@@ -209,6 +210,7 @@ static void ui_event_PollingButton_clicked(lv_event_t * e);
 static void ui_event_AIModeButton_clicked(lv_event_t * e);
 static void ui_event_ScreensaverButton_clicked(lv_event_t * e);
 static void ui_event_WakeOnTxSwitch(lv_event_t * e);
+static void ui_event_SolidFilterGraphSwitch(lv_event_t * e);
 static void ui_event_CwSidetoneSlider(lv_event_t * e);
 static void ui_event_CwPitchSlider(lv_event_t * e);
 static void ui_event_RadioMenuSlider(lv_event_t * e);
@@ -1431,6 +1433,12 @@ static void ui_load_saved_settings(void) {
         }
     }
     
+    // Apply filter graph style; Screen1 follows the subject
+    lv_subject_set_int(&radio_solid_filter_graph_subject, settings.solid_filter_graph_enabled ? 1 : 0);
+    if (lv_obj_is_valid(ui_SolidFilterGraphSwitch)) {
+        lv_obj_set_state(ui_SolidFilterGraphSwitch, LV_STATE_CHECKED, settings.solid_filter_graph_enabled);
+    }
+
     // Apply XVTR offset mix setting
     xvtr_offset_mix_enabled = settings.xvtr_offset_mix_enabled;
     if (lv_obj_is_valid(ui_PlaceholderButton1)) {
@@ -1723,6 +1731,10 @@ void ui_Screen2_screen_init(void) {
     lv_obj_t *row_wake_on_tx = create_switch(sec_disp, NULL, "Wake on TX", screensaver_get_wake_on_tx());
     ui_WakeOnTxSwitch = lv_obj_get_child(row_wake_on_tx, -1);
     lv_obj_add_event_cb(ui_WakeOnTxSwitch, ui_event_WakeOnTxSwitch, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t *row_solid_filter = create_switch(sec_disp, NULL, "Solid Filter Graph", false);
+    ui_SolidFilterGraphSwitch = lv_obj_get_child(row_solid_filter, -1);
+    lv_obj_add_event_cb(ui_SolidFilterGraphSwitch, ui_event_SolidFilterGraphSwitch, LV_EVENT_VALUE_CHANGED, NULL);
 
     // Radio Menu page (two-column layout)
     lv_obj_t *sec_radio = lv_menu_section_create(ui_MenuPageRadioMenu);
@@ -2273,6 +2285,7 @@ void ui_Screen2_screen_destroy(void) {
     ui_PepToggleSwitch = NULL;
     ui_SMeterAveragingSwitch = NULL;
     ui_WakeOnTxSwitch = NULL;
+    ui_SolidFilterGraphSwitch = NULL;
     ui_RebootButton = NULL;
 }
 
@@ -2313,6 +2326,17 @@ void ui_event_WakeOnTxSwitch(lv_event_t * e)
         }
 
         ESP_LOGI("UI_Screen2", "Wake on TX toggled: %s", is_checked ? "ON" : "OFF");
+    }
+}
+
+static void ui_event_SolidFilterGraphSwitch(lv_event_t * e)
+{
+    const bool is_checked = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
+    lv_subject_set_int(&radio_solid_filter_graph_subject, is_checked ? 1 : 0);
+
+    esp_err_t ret = settings_save_solid_filter_graph(is_checked);
+    if (ret != ESP_OK) {
+        ESP_LOGW("UI_Screen2", "Failed to save solid filter graph setting: %s", esp_err_to_name(ret));
     }
 }
 

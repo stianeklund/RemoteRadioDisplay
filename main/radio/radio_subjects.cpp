@@ -96,6 +96,7 @@ lv_subject_t radio_memory_channel_subject;
 lv_subject_t radio_sh_filter_subject;
 lv_subject_t radio_sl_filter_subject;
 lv_subject_t radio_cw_bandwidth_subject;
+lv_subject_t radio_cw_shift_hz_subject;
 lv_subject_t radio_ssb_filter_mode_subject;
 lv_subject_t radio_ssb_data_filter_mode_subject;
 
@@ -134,6 +135,7 @@ lv_subject_t radio_peak_hold_enabled_subject;
 lv_subject_t radio_peak_hold_duration_subject;
 lv_subject_t radio_smeter_averaging_subject;
 lv_subject_t radio_backlight_subject;
+lv_subject_t radio_solid_filter_graph_subject;
 lv_subject_t radio_xvtr_offset_mix_subject;
 lv_subject_t radio_transverter_enabled_subject;
 lv_subject_t radio_auto_filter_b_split_cw_subject;
@@ -206,7 +208,7 @@ esp_err_t radio_subjects_init(void)
     lv_subject_init_int(&radio_nr_subject, 0);
     lv_subject_init_int(&radio_bc_subject, 0);
     lv_subject_init_int(&radio_notch_subject, 0);
-    lv_subject_init_int(&radio_notch_freq_subject, 0);
+    lv_subject_init_int(&radio_notch_freq_subject, -1);
     lv_subject_init_int(&radio_proc_subject, 0);
     lv_subject_init_int(&radio_at_status_subject, 0);
     lv_subject_init_int(&radio_vfo_function_subject, 0);
@@ -227,9 +229,10 @@ esp_err_t radio_subjects_init(void)
     lv_subject_init_pointer(&radio_memory_channel_subject, &s_memory_channel_buffer);
 
     // Filter subjects
-    lv_subject_init_int(&radio_sh_filter_subject, 0);
-    lv_subject_init_int(&radio_sl_filter_subject, 0);
-    lv_subject_init_int(&radio_cw_bandwidth_subject, 500);  // Default 500Hz
+    lv_subject_init_int(&radio_sh_filter_subject, -1);
+    lv_subject_init_int(&radio_sl_filter_subject, -1);
+    lv_subject_init_int(&radio_cw_bandwidth_subject, 0);
+    lv_subject_init_int(&radio_cw_shift_hz_subject, 0);
     lv_subject_init_int(&radio_ssb_filter_mode_subject, 0);
     lv_subject_init_int(&radio_ssb_data_filter_mode_subject, 0);
 
@@ -256,6 +259,7 @@ esp_err_t radio_subjects_init(void)
     lv_subject_init_int(&radio_peak_hold_duration_subject, 100);  // 100ms default (matches DEFAULT_PEAK_HOLD_DURATION)
     lv_subject_init_int(&radio_smeter_averaging_subject, 0);
     lv_subject_init_int(&radio_backlight_subject, 255);  // Full brightness
+    lv_subject_init_int(&radio_solid_filter_graph_subject, 0);
     lv_subject_init_int(&radio_xvtr_offset_mix_subject, 0);  // OFF by default
     lv_subject_init_int(&radio_transverter_enabled_subject, 0);  // OFF by default
     lv_subject_init_int(&radio_auto_filter_b_split_cw_subject, 0);  // OFF by default

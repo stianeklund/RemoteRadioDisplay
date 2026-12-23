@@ -10,7 +10,6 @@
 extern "C" {
 #endif
 
-void changeMode(lv_event_t * e);
 void changeAntenna(lv_event_t * e);
 void setUtcTime(lv_event_t * e);
 void changeFilter(lv_event_t * e);

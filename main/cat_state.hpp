@@ -37,8 +37,6 @@ struct RadioState {
     // === Filter state ===
     std::atomic<uint8_t> highcut_index{0};       // Current high-cut filter index
     std::atomic<uint8_t> lowcut_index{0};        // Current low-cut filter index
-    std::atomic<uint8_t> ssb_filter_mode{0};     // EX028: 0=Hi/Lo Cut, 1=Width/Shift (SSB)
-    std::atomic<uint8_t> ssb_data_filter_mode{0};// EX029: 0=Hi/Lo Cut, 1=Width/Shift (SSB-DATA)
 
     // === Antenna state ===
     std::atomic<int8_t> antenna_select{0};       // 0=ANT1, 1=ANT2
@@ -76,10 +74,6 @@ void radio_set_vfo_b_hz(uint32_t freq);
 void radio_set_tfset_active(bool active);
 void radio_set_highcut_index(uint8_t idx);
 void radio_set_lowcut_index(uint8_t idx);
-void radio_set_ssb_filter_mode(uint8_t mode);
-void radio_set_ssb_data_filter_mode(uint8_t mode);
-uint8_t radio_get_ssb_filter_mode(void);
-uint8_t radio_get_ssb_data_filter_mode(void);
 void radio_set_antenna_select(int ant);
 void radio_set_rx_ant_used(bool used);
 void radio_set_drive_out_on(bool on);

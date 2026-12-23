@@ -79,22 +79,6 @@ void radio_set_lowcut_index(uint8_t idx) {
     radio_state().lowcut_index.store(idx, std::memory_order_release);
 }
 
-void radio_set_ssb_filter_mode(uint8_t mode) {
-    radio_state().ssb_filter_mode.store(mode, std::memory_order_release);
-}
-
-void radio_set_ssb_data_filter_mode(uint8_t mode) {
-    radio_state().ssb_data_filter_mode.store(mode, std::memory_order_release);
-}
-
-uint8_t radio_get_ssb_filter_mode(void) {
-    return radio_state().ssb_filter_mode.load(std::memory_order_acquire);
-}
-
-uint8_t radio_get_ssb_data_filter_mode(void) {
-    return radio_state().ssb_data_filter_mode.load(std::memory_order_acquire);
-}
-
 void radio_set_antenna_select(int ant) {
     radio_state().antenna_select.store(static_cast<int8_t>(ant), std::memory_order_release);
 }

@@ -100,7 +100,7 @@ extern lv_subject_t radio_bc_subject;
 /** Notch mode (0=OFF, 1=AUTO, 2=MANUAL, 3=MANUAL_WIDE) */
 extern lv_subject_t radio_notch_subject;
 
-/** Notch frequency (Hz) */
+/** Manual notch position (BP, 0-127, no published Hz mapping), -1 until reported */
 extern lv_subject_t radio_notch_freq_subject;
 
 /** Processor status (0=OFF, 1=ON) */
@@ -154,14 +154,17 @@ extern lv_subject_t radio_memory_channel_subject;
 // Filter Subjects
 // ============================================================================
 
-/** SH (High cut) filter index */
+/** SH (High cut or shift) filter index, -1 until reported */
 extern lv_subject_t radio_sh_filter_subject;
 
-/** SL (Low cut) filter index */
+/** SL (Low cut or width) filter index, -1 until reported */
 extern lv_subject_t radio_sl_filter_subject;
 
-/** CW bandwidth (Hz) */
+/** CW and FSK bandwidth (Hz), 0 until reported */
 extern lv_subject_t radio_cw_bandwidth_subject;
+
+/** CW filter centre as sent by IS (Hz), 0 until reported */
+extern lv_subject_t radio_cw_shift_hz_subject;
 
 /** SSB filter mode (0=Hi/Lo, 1=Width/Shift) */
 extern lv_subject_t radio_ssb_filter_mode_subject;
@@ -232,6 +235,9 @@ extern lv_subject_t radio_smeter_averaging_subject;
 
 /** Backlight level (0-255) */
 extern lv_subject_t radio_backlight_subject;
+
+/** Filter graph style (0=outlined and tinted, 1=solid) */
+extern lv_subject_t radio_solid_filter_graph_subject;
 
 /** XVTR Offset Mix toggle (0=OFF, 1=ON) */
 extern lv_subject_t radio_xvtr_offset_mix_subject;

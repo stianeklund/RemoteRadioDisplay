@@ -59,7 +59,6 @@ extern lv_obj_t * ui_Ant1Label;
 extern lv_obj_t * ui_Ant2Label;
 extern void ui_event_UtcTime(lv_event_t * e);
 extern lv_obj_t * ui_UtcTime;
-extern void update_filter_visibility_from_dropdown_idx(uint16_t dropdown_idx);
 extern int s_current_radio_mode;
 extern lv_obj_t * ui_PwrLabel;
 extern lv_obj_t * ui_PwrValueLabel;

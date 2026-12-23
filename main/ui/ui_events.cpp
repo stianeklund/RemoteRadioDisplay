@@ -7,51 +7,6 @@
 #include "uart.h"
 #include "esp_log.h"
 
-// External variables and functions from ui_Screen1.c
-extern int s_current_radio_mode;
-
-void changeMode(lv_event_t * e)
-{
-    lv_obj_t * target = (lv_obj_t*)lv_event_get_target(e);
-    if (!lv_obj_is_valid(target)) {
-        return;
-    }
-    
-    uint32_t dropdown_idx = lv_dropdown_get_selected(target);
-    
-    // Map dropdown index to CAT command and send it
-    // Dropdown options: "USB\nLSB\nCW\nDATA\nFM\nAM" (indices 0-5)
-    const char* mode_commands[] = {
-        "MD2;", // USB
-        "MD1;", // LSB  
-        "MD3;", // CW
-        "MD9;", // DATA
-        "MD4;", // FM
-        "MD5;"  // AM
-    };
-    
-    if (dropdown_idx < 6) {
-        // Send the mode command to radio
-        uart_write_message(mode_commands[dropdown_idx]);
-        
-        // Update s_current_radio_mode for immediate UI consistency
-        switch (dropdown_idx) {
-            case 0: s_current_radio_mode = 2; break; // USB
-            case 1: s_current_radio_mode = 1; break; // LSB
-            case 2: s_current_radio_mode = 3; break; // CW
-            case 3: s_current_radio_mode = 9; break; // DATA
-            case 4: s_current_radio_mode = 4; break; // FM
-            case 5: s_current_radio_mode = 5; break; // AM
-            default: s_current_radio_mode = -1; break;
-        }
-        
-        // Update filter visibility immediately without waiting for CAT response
-        update_filter_visibility_from_dropdown_idx(dropdown_idx);
-        
-        ESP_LOGI("UI_EVENTS", "Mode changed to index %u (CAT mode %d)", dropdown_idx, s_current_radio_mode);
-    }
-}
-
 // Global to track current antenna state (mirrors CAT parser state)
 static int g_ui_current_antenna = 0; // 0=ANT1, 1=ANT2
 

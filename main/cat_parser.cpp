@@ -728,9 +728,17 @@ int parse_notch_frequency(const char *response) {
     // BP + 3 digits = 5 chars minimum; prefix verified by dispatcher
     if (response[2] == '\0' || response[4] == '\0') return -1;
     int notch_freq = parse_int(response + 2, 3);
-    ESP_LOGV(TAG, "Parsed Notch frequency: %d", notch_freq);
+    ESP_LOGI(TAG, "BP manual notch position: %d", notch_freq);
     radio_subject_set_int_async(&radio_notch_freq_subject, notch_freq);
     return notch_freq;
+}
+
+// IS answer: "IS", a literal space, then 4 digits. Only valid in CW and CW-R.
+static void parse_if_shift(const char *response) {
+    if (strnlen(response, 7) < 7 || response[2] != ' ') return;
+    const int shift_hz = parse_int(response + 3, 4);
+    ESP_LOGI(TAG, "IS CW filter shift: %d Hz", shift_hz);
+    radio_subject_set_int_async(&radio_cw_shift_hz_subject, shift_hz);
 }
 
 int parse_cw_speed(const char *response) {
@@ -2018,10 +2026,8 @@ static void parse_ex028_filter_mode(int value) {
         return;
     }
 
-    uint8_t mode = (uint8_t)value;
-    radio_set_ssb_filter_mode(mode);
-
-    ESP_LOGI(TAG, "EX028 SSB filter mode: %s", mode == 0 ? "Hi/Lo Cut" : "Width/Shift");
+    radio_subject_set_int_async(&radio_ssb_filter_mode_subject, value);
+    ESP_LOGI(TAG, "EX028 SSB filter mode: %s", value == 0 ? "Hi/Lo Cut" : "Width/Shift");
 }
 
 // Handle EX029: SSB-DATA filter mode (Hi/Lo Cut vs Width/Shift)
@@ -2031,10 +2037,8 @@ static void parse_ex029_filter_mode(int value) {
         return;
     }
 
-    uint8_t mode = (uint8_t)value;
-    radio_set_ssb_data_filter_mode(mode);
-
-    ESP_LOGI(TAG, "EX029 SSB-DATA filter mode: %s", mode == 0 ? "Hi/Lo Cut" : "Width/Shift");
+    radio_subject_set_int_async(&radio_ssb_data_filter_mode_subject, value);
+    ESP_LOGI(TAG, "EX029 SSB-DATA filter mode: %s", value == 0 ? "Hi/Lo Cut" : "Width/Shift");
 }
 
 // Handle EX006: CW sidetone volume (OFF=0, 1-20)
@@ -2729,6 +2733,9 @@ void parse_cat_command(const char *response) {
             break;
         case ((uint16_t) 'B' << 8) | 'P': // BP
             parse_notch_frequency(response);
+            break;
+        case ((uint16_t) 'I' << 8) | 'S': // IS
+            parse_if_shift(response);
             break;
         case ((uint16_t) 'K' << 8) | 'S': // KS
             parse_cw_speed(response);
